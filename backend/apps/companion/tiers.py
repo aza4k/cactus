@@ -1,6 +1,6 @@
 """
 Cactus companion AI levels. The pet gets smarter as the player's Reputation grows:
-each level unlocks more abilities, a bigger daily message budget and a stronger model.
+each level unlocks more abilities, and a bigger daily message budget. All levels use one fast model.
 Models can be overridden per level with PET_MODEL_L1..PET_MODEL_L4.
 """
 import os
@@ -12,12 +12,11 @@ ABILITY_COACH = "coach"  # knows the player's stats and gives personal advice
 ABILITY_VOICE = "voice"  # replies can be read aloud
 
 LEVELS = [
-    {"level": 0, "min_rep": 0, "model": "", "model_label": "", "daily_limit": 0, "abilities": []},
+    {"level": 0, "min_rep": 0, "model": "", "daily_limit": 0, "abilities": []},
     {
         "level": 1,
         "min_rep": 21,
-        "model": "gemini-3.5-flash-lite",
-        "model_label": "Gemini Flash-Lite",
+        "model": "gemini-3.8-flash",
         "daily_limit": 15,
         "abilities": [ABILITY_CHAT],
     },
@@ -25,7 +24,6 @@ LEVELS = [
         "level": 2,
         "min_rep": 41,
         "model": "gemini-3.8-flash",
-        "model_label": "Gemini Flash",
         "daily_limit": 40,
         "abilities": [ABILITY_CHAT, ABILITY_CHECK],
     },
@@ -33,15 +31,13 @@ LEVELS = [
         "level": 3,
         "min_rep": 71,
         "model": "gemini-3.8-flash",
-        "model_label": "Gemini Flash",
         "daily_limit": 80,
         "abilities": [ABILITY_CHAT, ABILITY_CHECK, ABILITY_IMAGE, ABILITY_COACH],
     },
     {
         "level": 4,
         "min_rep": 91,
-        "model": "gemini-pro-latest",
-        "model_label": "Gemini Pro",
+        "model": "gemini-3.8-flash",
         "daily_limit": 150,
         "abilities": [ABILITY_CHAT, ABILITY_CHECK, ABILITY_IMAGE, ABILITY_COACH, ABILITY_VOICE],
     },
@@ -67,6 +63,6 @@ def next_level(level: int) -> dict | None:
 def public_levels() -> list[dict]:
     """Level table for the app (no model ids)."""
     return [
-        {k: v for k, v in lvl.items() if k != "model"}
+        {k: v for k, v in lvl.items() if k not in ("model", "model_label")}
         for lvl in LEVELS
     ]

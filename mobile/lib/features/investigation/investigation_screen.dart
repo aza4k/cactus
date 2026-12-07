@@ -804,9 +804,15 @@ class _InvestigationScreenState extends ConsumerState<InvestigationScreen> {
     for (final k in ['gut_feeling', 'profiler_card', 'attention_sector']) {
       if ((s[k]?.toString() ?? '').isNotEmpty) n++;
     }
-    for (final k in ['authority_audit_banner', 'artificial_deadline_warning', 'iron_mind_active']) {
+    for (final k in [
+      'authority_audit_banner',
+      'artificial_deadline_warning',
+      'iron_mind_active',
+      'pressure_proof_active',
+    ]) {
       if (s[k] == true) n++;
     }
+    if (((s['clue_count'] as num?) ?? 0) > 0) n++;
     return n;
   }
 }

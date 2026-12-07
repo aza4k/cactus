@@ -91,6 +91,72 @@ CHECK_INSTRUCTION = (
 )
 
 
+def _prepare(*, lang, level, profile, mode, text, history, image):
+    """(client, contents, config) for one companion request, or None when AI is not configured."""
+    key = get_active_gemini_key()
+    if not key or not level.get("model"):
+        return None
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(
+        api_key=key,
+        http_options=types.HttpOptions(api_version="v1beta", timeout=40_000),
+    )
+    system = _persona(lang, level, profile)
+    if mode in ("check", "image"):
+        system += "\n" + CHECK_INSTRUCTION
+
+    contents: list = []
+    if mode == "chat":
+        for role, line in history[-10:]:
+            contents.append(
+                types.Content(
+                    role="user" if role == "user" else "model",
+                    parts=[types.Part.from_text(text=line)],
+                )
+            )
+    parts = []
+    if image is not None:
+        parts.append(types.Part.from_bytes(data=image[0], mime_type=image[1]))
+    parts.append(types.Part.from_text(text=text or "?"))
+    contents.append(types.Content(role="user", parts=parts))
+
+    config = types.GenerateContentConfig(
+        system_instruction=system,
+        temperature=0.4 if mode != "chat" else 0.7,
+        max_output_tokens=4096,
+        # Flash answers chat and checks well without long reasoning; this keeps replies fast.
+        thinking_config=types.ThinkingConfig(thinking_level="low"),
+    )
+    if mode in ("check", "image"):
+        config.response_mime_type = "application/json"
+        config.response_schema = types.Schema(
+            type=types.Type.OBJECT,
+            properties={
+                "verdict": types.Schema(type=types.Type.STRING, enum=["scam", "suspicious", "safe"]),
+                "red_flags": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                "advice": types.Schema(type=types.Type.STRING),
+            },
+            required=["verdict", "red_flags", "advice"],
+        )
+    return client, contents, config
+
+
+def stream_chat_reply(*, lang, level, profile, text, history):
+    """Yields pieces of a chat reply as Gemini writes them. Raises when AI is unavailable."""
+    prepared = _prepare(
+        lang=lang, level=level, profile=profile, mode="chat", text=text, history=history, image=None
+    )
+    if prepared is None:
+        raise RuntimeError("companion AI not configured")
+    client, contents, config = prepared
+    for chunk in client.models.generate_content_stream(model=level["model"], contents=contents, config=config):
+        piece = chunk.text or ""
+        if piece:
+            yield piece
+
+
 def generate_reply(
     *,
     lang: str,
@@ -102,57 +168,13 @@ def generate_reply(
     image: tuple[bytes, str] | None = None,
 ) -> tuple[str, dict | None]:
     """Returns (reply_text, analysis_or_None). Falls back to a canned line when AI is unavailable."""
-    key = get_active_gemini_key()
-    if not key or not level.get("model"):
-        return FALLBACK.get(lang, FALLBACK["ru"]), None
     try:
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(
-            api_key=key,
-            http_options=types.HttpOptions(api_version="v1beta", timeout=40_000),
+        prepared = _prepare(
+            lang=lang, level=level, profile=profile, mode=mode, text=text, history=history, image=image
         )
-        system = _persona(lang, level, profile)
-        if mode in ("check", "image"):
-            system += "\n" + CHECK_INSTRUCTION
-
-        contents: list = []
-        if mode == "chat":
-            for role, line in history[-10:]:
-                contents.append(
-                    types.Content(
-                        role="user" if role == "user" else "model",
-                        parts=[types.Part.from_text(text=line)],
-                    )
-                )
-        parts = []
-        if image is not None:
-            parts.append(types.Part.from_bytes(data=image[0], mime_type=image[1]))
-        parts.append(types.Part.from_text(text=text or "?"))
-        contents.append(types.Content(role="user", parts=parts))
-
-        config = types.GenerateContentConfig(
-            system_instruction=system,
-            temperature=0.4 if mode != "chat" else 0.7,
-            # Generous: "thinking" models (Pro) spend part of this budget before the visible answer.
-            max_output_tokens=8192,
-        )
-        if mode == "chat" and level["level"] >= 4:
-            # Pro thinks a lot by default; plain chat answers don't need it and come back faster.
-            config.thinking_config = types.ThinkingConfig(thinking_level="low")
-        if mode in ("check", "image"):
-            config.response_mime_type = "application/json"
-            config.response_schema = types.Schema(
-                type=types.Type.OBJECT,
-                properties={
-                    "verdict": types.Schema(type=types.Type.STRING, enum=["scam", "suspicious", "safe"]),
-                    "red_flags": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
-                    "advice": types.Schema(type=types.Type.STRING),
-                },
-                required=["verdict", "red_flags", "advice"],
-            )
-
+        if prepared is None:
+            return FALLBACK.get(lang, FALLBACK["ru"]), None
+        client, contents, config = prepared
         resp = client.models.generate_content(model=level["model"], contents=contents, config=config)
         raw = (resp.text or "").strip()
         if mode in ("check", "image"):

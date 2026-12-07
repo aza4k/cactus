@@ -16,6 +16,7 @@ import '../achievements/trophies_cabinet_screen.dart';
 import '../auth/auth_form_screen.dart';
 import '../investigation/investigation_screen.dart';
 import '../../main.dart';
+import 'abilities_sheet.dart';
 
 /// Detective Profile (`2x2 Statistics + XP This Week Chart + Achievements + Settings`).
 class DossierProfileScreen extends ConsumerStatefulWidget {
@@ -41,9 +42,20 @@ class _DossierProfileScreenState extends ConsumerState<DossierProfileScreen> {
   }
 
   Future<void> _load(String lang) async {
+    final repo = ref.read(progressionRepositoryProvider);
+    var fresh = false;
+    if (_overview == null) {
+      repo.fetchProfileBundle(lang, cachedOnly: true).then((cached) {
+        if (!mounted || fresh) return;
+        setState(() {
+          _overview = cached.overview;
+          _history = cached.history;
+        });
+      }).catchError((_) {});
+    }
     try {
-      final bundle =
-          await ref.read(progressionRepositoryProvider).fetchProfileBundle(lang);
+      final bundle = await repo.fetchProfileBundle(lang);
+      fresh = true;
       if (!mounted) return;
       setState(() {
         _overview = bundle.overview;
@@ -70,189 +82,35 @@ class _DossierProfileScreenState extends ConsumerState<DossierProfileScreen> {
     return list;
   }
 
-  void _openAbilitiesSheet() {
+  void _openAbilitiesSheet([String? focusStat]) {
     final lang = ref.read(localeProvider);
     final user = ref.read(authProvider).user ?? {};
-    final allPerks = _extractAllPerks(user);
+    final stats = ref.read(authProvider).stats;
+    final perksMap = Map<String, dynamic>.from(
+      (_overview?['perks'] as Map?) ?? (user['perks'] as Map?) ?? {},
+    );
+    final tree = <String, List<Map<String, dynamic>>>{
+      for (final e in Map<String, dynamic>.from((perksMap['tree'] as Map?) ?? {}).entries)
+        e.key: ((e.value as List?) ?? const [])
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList(),
+    };
     final synergies = List<Map<String, dynamic>>.from(
       ((_overview?['synergies'] as List?) ?? (user['synergies'] as List?) ?? [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e)),
     );
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final pal = CactusPalette.of(ctx);
-        return DraggableScrollableSheet(
-          initialChildSize: 0.74,
-          maxChildSize: 0.92,
-          minChildSize: 0.45,
-          expand: false,
-          builder: (_, scrollCtrl) => Container(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-            decoration: BoxDecoration(
-              color: pal.surface1,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border.all(color: pal.border),
-            ),
-            child: ListView(
-              controller: scrollCtrl,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: pal.border,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  S.tr(lang, 'synergies'),
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 10),
-                ...synergies.map((syn) {
-                  final unlocked = syn['unlocked'] == true;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: unlocked ? pal.accentTint : pal.surface2,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: unlocked
-                              ? pal.accentInk.withValues(alpha: 0.45)
-                              : pal.border,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            unlocked ? LucideIcons.sparkles : LucideIcons.lock,
-                            size: 18,
-                            color: unlocked ? pal.accentInk : pal.inkMuted,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  syn['name'].toString(),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  (syn['description'] ?? syn['effect'] ?? '').toString(),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: pal.inkSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-                const SizedBox(height: 18),
-                Text(
-                  S.tr(lang, 'all_perks_title'),
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 10),
-                ...allPerks.map((pk) {
-                  final unlocked = pk['unlocked'] == true;
-                  final threshold = pk['threshold'] ?? 10;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Opacity(
-                      opacity: unlocked ? 1.0 : 0.62,
-                      child: Container(
-                        padding: const EdgeInsets.all(13),
-                        decoration: BoxDecoration(
-                          color: unlocked ? pal.accentTint : pal.surface2,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: unlocked
-                                ? pal.accentInk.withValues(alpha: 0.4)
-                                : pal.border,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              unlocked ? Icons.bolt_rounded : LucideIcons.lock,
-                              size: 16,
-                              color: unlocked ? pal.accentInk : pal.inkMuted,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    pk['name'].toString(),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13.5,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    (pk['description'] ?? pk['effect'] ?? '')
-                                        .toString(),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: pal.inkSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: pal.surface1,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: pal.border),
-                              ),
-                              child: Text(
-                                'Lv.$threshold',
-                                style: CactusTheme.mono(
-                                  size: 10.5,
-                                  weight: FontWeight.w800,
-                                  color: unlocked ? pal.accentInk : pal.inkMuted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-        );
+    showAbilitiesSheet(
+      context,
+      lang: lang,
+      stats: {
+        for (final k in const ['awareness', 'intuition', 'speed', 'resilience'])
+          k: (stats[k] as num?)?.toInt() ?? 0,
       },
+      tree: tree,
+      synergies: synergies,
+      focusStat: focusStat,
     );
   }
 
@@ -839,7 +697,7 @@ class _DossierProfileScreenState extends ConsumerState<DossierProfileScreen> {
                           resilience: resilience,
                           lang: lang,
                           size: 230,
-                          onStatTap: (_) => _openAbilitiesSheet(),
+                          onStatTap: _openAbilitiesSheet,
                         ),
                       ),
                     ),
@@ -852,7 +710,7 @@ class _DossierProfileScreenState extends ConsumerState<DossierProfileScreen> {
                             color: CactusColors.statAwareness,
                             label: S.tr(lang, 'stat_awareness'),
                             value: awareness,
-                            onTap: _openAbilitiesSheet,
+                            onTap: () => _openAbilitiesSheet('awareness'),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -862,7 +720,7 @@ class _DossierProfileScreenState extends ConsumerState<DossierProfileScreen> {
                             color: CactusColors.statIntuition,
                             label: S.tr(lang, 'stat_intuition'),
                             value: intuition,
-                            onTap: _openAbilitiesSheet,
+                            onTap: () => _openAbilitiesSheet('intuition'),
                           ),
                         ),
                       ],
@@ -876,7 +734,7 @@ class _DossierProfileScreenState extends ConsumerState<DossierProfileScreen> {
                             color: CactusColors.statSpeed,
                             label: S.tr(lang, 'stat_speed'),
                             value: speed,
-                            onTap: _openAbilitiesSheet,
+                            onTap: () => _openAbilitiesSheet('speed'),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -886,7 +744,7 @@ class _DossierProfileScreenState extends ConsumerState<DossierProfileScreen> {
                             color: CactusColors.statResilience,
                             label: S.tr(lang, 'stat_resilience'),
                             value: resilience,
-                            onTap: _openAbilitiesSheet,
+                            onTap: () => _openAbilitiesSheet('resilience'),
                           ),
                         ),
                       ],

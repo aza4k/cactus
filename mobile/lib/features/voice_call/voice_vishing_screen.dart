@@ -24,9 +24,13 @@ class VoiceVishingScreen extends ConsumerStatefulWidget {
 class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
   int _phase = 0; // 0 = incoming call, 1 = active call, 2 = result
   String? _voiceId;
-  String _callerName = 'Davron Karimov';
+  // Filled from the server while the phone is ringing (each call is a different caller).
+  String _callerName = '';
   String _callerRole = '';
-  String _callerNumber = '+998 90 ••• •• 14 • SIP';
+  String _callerNumber = '';
+  List<String> _quickReplies = const [];
+  Map<String, dynamic>? _prepared;
+  Future<Map<String, dynamic>>? _preparing;
   String _latestCallerText = '';
   bool _busy = false;
 
@@ -47,6 +51,33 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
     _player.onPlayerStateChanged.listen((s) {
       if (mounted) setState(() => _aiSpeaking = s == PlayerState.playing);
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _prepareCall());
+  }
+
+  /// Starts the call on the server while the phone rings, so the incoming screen shows
+  /// the real caller and the opening line is ready the moment the player answers.
+  Future<Map<String, dynamic>> _prepareCall() {
+    return _preparing ??= () async {
+      final d = await ref
+          .read(voiceRepositoryProvider)
+          .startCall(ref.read(localeProvider));
+      if (mounted) {
+        setState(() {
+          _prepared = d;
+          _applyCaller(d);
+        });
+      }
+      return d;
+    }();
+  }
+
+  void _applyCaller(Map<String, dynamic> d) {
+    _callerName = (d['caller_name'] ?? '').toString();
+    _callerRole = (d['caller_role'] ?? '').toString();
+    _callerNumber = (d['caller_number'] ?? '').toString();
+    _quickReplies = ((d['quick_replies'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .toList();
   }
 
   @override
@@ -124,13 +155,18 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
     setState(() => _busy = true);
     final lang = ref.read(localeProvider);
     try {
-      final d = await ref.read(voiceRepositoryProvider).startCall(lang);
+      Map<String, dynamic> d;
+      try {
+        d = _prepared ?? await _prepareCall();
+      } catch (_) {
+        // The ringing-time request failed (e.g. offline for a moment): try once more.
+        _preparing = null;
+        d = await _prepareCall();
+      }
       if (!mounted) return;
       setState(() {
         _voiceId = d['voice_session_id'].toString();
-        _callerName = d['caller_name'].toString();
-        _callerRole = (d['caller_role'] ?? '').toString();
-        _callerNumber = d['caller_number'].toString();
+        _applyCaller(d);
         _latestCallerText = d['opening_line'].toString();
         _phase = 1;
         _busy = false;
@@ -352,8 +388,8 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                                       )
                                       .fadeOut(duration: 1400.ms),
                                   SegmentedAvatarRing(
-                                    avatarSeed: _callerName,
-                                    label: _callerName,
+                                    avatarSeed: _callerName.isEmpty ? '?' : _callerName,
+                                    label: _callerName.isEmpty ? '?' : _callerName,
                                     size: 112,
                                     badgeMetal: 'lime',
                                   ),
@@ -361,7 +397,9 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                               ),
                               const SizedBox(height: 20),
                               Text(
-                                _callerName,
+                                _callerName.isEmpty
+                                    ? S.tr(lang, 'unknown_caller')
+                                    : _callerName,
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 27,
@@ -408,11 +446,13 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
             );
           }
 
-          final quickChips = [
-            S.tr(lang, 'voice_quick_1'),
-            S.tr(lang, 'voice_quick_2'),
-            S.tr(lang, 'voice_quick_3'),
-          ];
+          final quickChips = _quickReplies.isNotEmpty
+              ? _quickReplies
+              : [
+                  S.tr(lang, 'voice_quick_1'),
+                  S.tr(lang, 'voice_quick_2'),
+                  S.tr(lang, 'voice_quick_3'),
+                ];
 
           return Scaffold(
             backgroundColor: CactusColors.darkCanvas,

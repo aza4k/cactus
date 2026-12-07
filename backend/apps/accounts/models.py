@@ -74,6 +74,8 @@ class User(AbstractUser):
     theme_preference = models.CharField(max_length=10, default="dark")
     is_guest = models.BooleanField(default=False)
     telegram_id = models.BigIntegerField(unique=True, null=True, blank=True)
+    # Google account id ("sub" of the ID token) for one-tap sign-in.
+    google_sub = models.CharField(max_length=64, unique=True, null=True, blank=True)
     organization = models.ForeignKey(
         Organization, on_delete=models.SET_NULL, null=True, blank=True, related_name="members"
     )

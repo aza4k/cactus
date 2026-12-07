@@ -1,5 +1,10 @@
 import base64
 import binascii
+import json
+import logging
+
+from asgiref.sync import sync_to_async
+from django.http import StreamingHttpResponse
 
 from django.utils import timezone
 from rest_framework import permissions, status
@@ -7,10 +12,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.progression.engine import get_or_create_profile
-from apps.voice_sim.tts_service import synthesize_call_audio
+from apps.voice_sim.tts_service import tts_audio_url
 
 from . import energy as pet_energy
-from .ai import FALLBACK, detect_lang, generate_reply
+from .ai import FALLBACK, detect_lang, generate_reply, stream_chat_reply
 from .models import CompanionMessage
 from .tiers import level_for, next_level, public_levels
 
@@ -18,6 +23,8 @@ MAX_TEXT = 2000
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
 MODE_ABILITY = {"chat": "chat", "check": "check", "image": "image"}
+logger = logging.getLogger(__name__)
+_END = object()
 
 
 def _lang(request) -> str:
@@ -52,7 +59,6 @@ def _state(user, profile) -> dict:
         **pet_energy.public_state(tank, lvl["level"]),
         "level": lvl["level"],
         "abilities": lvl["abilities"],
-        "model_label": lvl["model_label"],
         "daily_limit": lvl["daily_limit"],
         "used_today": _used_today(user),
         "reputation": profile.reputation,
@@ -146,6 +152,20 @@ class CompanionChatView(APIView):
         user_msg = CompanionMessage.objects.create(
             user=user, role=CompanionMessage.Role.USER, mode=mode, text=text or "📷", level=lvl["level"]
         )
+        if mode == "chat" and request.data.get("stream") in (True, "true", "1", 1):
+            return _stream_response(
+                user=user,
+                profile=profile,
+                lvl=lvl,
+                reply_lang=reply_lang,
+                text=text,
+                history=history,
+                user_msg=user_msg,
+                cost=cost,
+                want_voice=want_voice,
+                used=used,
+            )
+
         reply, analysis = generate_reply(
             lang=reply_lang, level=lvl, profile=profile, mode=mode, text=text, history=history, image=image
         )
@@ -168,7 +188,7 @@ class CompanionChatView(APIView):
             spoken = reply
             if analysis:
                 spoken = " ".join([*analysis["red_flags"], analysis["advice"]])
-            audio_url = synthesize_call_audio(
+            audio_url = tts_audio_url(
                 spoken[:600], lang=reply_lang, gender="female", urgent=False, speaker="cactus_pet"
             )
 
@@ -183,6 +203,87 @@ class CompanionChatView(APIView):
                 **pet_energy.public_state(pet_energy.get_state(user, lvl["level"]), lvl["level"]),
             }
         )
+
+
+def _finish_stream(*, user, lvl, reply_lang, reply, failed, user_msg, cost, want_voice, used) -> dict:
+    """Saves the streamed reply and builds the same payload as the non-streaming answer."""
+    if failed:
+        reply = FALLBACK.get(reply_lang, FALLBACK["ru"])
+        pet_energy.refund(user, cost, lvl["level"])
+        cost = 0
+        want_voice = False
+    pet_msg = CompanionMessage.objects.create(
+        user=user,
+        role=CompanionMessage.Role.PET,
+        mode="chat",
+        text=reply[:2000],
+        level=lvl["level"],
+    )
+    audio_url = None
+    if want_voice:
+        audio_url = tts_audio_url(
+            reply[:600], lang=reply_lang, gender="female", urgent=False, speaker="cactus_pet"
+        )
+    return {
+        "type": "done",
+        "user_message": _serialize(user_msg),
+        "message": _serialize(pet_msg),
+        "audio_url": audio_url,
+        "used_today": used + 1,
+        "daily_limit": lvl["daily_limit"],
+        "energy_spent": cost,
+        **pet_energy.public_state(pet_energy.get_state(user, lvl["level"]), lvl["level"]),
+    }
+
+
+def _stream_response(*, user, profile, lvl, reply_lang, text, history, user_msg, cost, want_voice, used):
+    """NDJSON stream: {"type":"delta","text":...} lines while Gemini writes, then one "done" line."""
+
+    def _next(it):
+        try:
+            return next(it)
+        except StopIteration:
+            return _END
+
+    async def events():
+        pieces: list[str] = []
+        failed = False
+        try:
+            it = stream_chat_reply(
+                lang=reply_lang, level=lvl, profile=profile, text=text, history=history
+            )
+            while True:
+                piece = await sync_to_async(_next, thread_sensitive=False)(it)
+                if piece is _END:
+                    break
+                pieces.append(piece)
+                yield json.dumps({"type": "delta", "text": piece}, ensure_ascii=False) + "\n"
+        except Exception:
+            logger.warning("Companion stream failed", exc_info=True)
+            failed = True
+        reply = "".join(pieces).strip()
+        if not reply:
+            failed = True
+        if failed and pieces:
+            # Part of the answer already reached the player: keep it rather than swap in the fallback.
+            failed = False
+        done = await sync_to_async(_finish_stream)(
+            user=user,
+            lvl=lvl,
+            reply_lang=reply_lang,
+            reply=reply,
+            failed=failed,
+            user_msg=user_msg,
+            cost=cost,
+            want_voice=want_voice,
+            used=used,
+        )
+        yield json.dumps(done, ensure_ascii=False) + "\n"
+
+    response = StreamingHttpResponse(events(), content_type="application/x-ndjson; charset=utf-8")
+    response["Cache-Control"] = "no-cache"
+    response["X-Accel-Buffering"] = "no"
+    return response
 
 
 class CompanionClearView(APIView):

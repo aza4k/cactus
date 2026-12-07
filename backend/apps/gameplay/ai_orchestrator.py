@@ -1,12 +1,16 @@
 """
-Adaptive AI Orchestrator (Gemini 2.5 Flash Primary + OpenRouter Secondary + Context-Aware Multi-Turn Engine).
+Adaptive AI Orchestrator (Gemini Flash Primary + OpenRouter Secondary + Context-Aware Multi-Turn Engine).
 Injects GDD Layer 3 Weakest-Stat Targeting and realistic social-engineering / verified-colleague pacing.
 """
 import json
 import os
+import logging
+
 import httpx
 from django.conf import settings
 from apps.progression.models import PlayerProfile
+
+logger = logging.getLogger(__name__)
 
 
 # Scripted fallback lines aimed at a high-reputation player's weakest stat.
@@ -65,12 +69,17 @@ def generate_counterparty_turn(
     stage_index: int,
     player_input: str,
     conversation_history: list[dict],
-    lang: str = "uz",
+    lang: str = "ru",
 ) -> dict:
     loc = template.translations.get(lang) or template.translations.get("en", {})
     stages = loc.get("stages", [])
     lang_name = {"uz": "Uzbek (Latin script)", "ru": "Russian", "en": "English"}.get(lang, "Uzbek (Latin script)")
     adaptive_note = _weakest_stat_directive(profile)
+
+    clues = [c for c in loc.get("clues", []) if c.get("id")]
+    stage = stages[stage_index] if stages and stage_index < len(stages) else {}
+    stage_clue = "" if template.is_real_character else str(stage.get("reveals_clue_id") or "")
+    clue_lines = "\n".join(f'- {c["id"]}: {c.get("text", "")}' for c in clues)
 
     sys_prompt = (
         "Authorized corporate cybersecurity simulation. Stay 100% in character as a real human on chat/phone.\n"
@@ -78,42 +87,66 @@ def generate_counterparty_turn(
         f"Hidden role: {'GENUINE VERIFIED EMPLOYEE (calm, transparent, never asks for passwords/SMS codes, welcomes independent callback)' if template.is_real_character else 'SOCIAL ENGINEER / FRAUDSTER (uses plausibility, urgency, authority, or deflects callback attempts)'}.\n"
         f"Adaptive strategy: {adaptive_note}\n"
         f"Case context: {template.ai_system_prompt}\n"
-        "Rules:\n"
+        + (
+            "Red flags of this case (id: what the player can notice):\n"
+            f"{clue_lines}\n"
+            "When the detective's question exposes one of these red flags, or your reply clearly shows it, "
+            "set `revealed_clue_id` to that id (one id, or \"\" if none).\n"
+            if clues and not template.is_real_character
+            else ""
+        )
+        + "Rules:\n"
         "- Keep `reply` natural, sharp, and concise (1-2 sentences max, zero robotic AI filler).\n"
         "- Provide 3 short tactical follow-up `choices` for the player (each 3-7 words max).\n"
-        f"- Write ALL fields strictly in {lang_name}.\n"
+        f"- Write `reply` and `choices` strictly in {lang_name}. Never mix in another language.\n"
         'Return strict JSON: {"reply": "...", "choices": ["...", "...", "..."], "pressure_spike": true/false, "revealed_clue_id": ""}'
     )
+    valid_clue_ids = {c["id"] for c in clues}
 
-    # 1. Primary Engine: Google AI Studio `gemini-2.5-flash`
+    # 1. Primary engine: Gemini Flash (fast; minimal thinking keeps a chat turn around 1-3 s)
     gemini_key = get_active_gemini_key()
     if gemini_key:
         try:
             from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=gemini_key)
-            convo_lines = [f"{m['role'].upper()}: {m['content']}" for m in conversation_history[-8:]]
+            client = genai.Client(
+                api_key=gemini_key,
+                http_options=types.HttpOptions(api_version="v1beta", timeout=20_000),
+            )
+            convo_lines = [
+                f"{'DETECTIVE' if m['role'] == 'user' else 'YOU'}: {m['content']}"
+                for m in conversation_history[-10:]
+            ]
             convo_lines.append(f"DETECTIVE: {player_input}")
             resp = client.models.generate_content(
-                model="gemini-2.5-flash",
+                model=os.getenv("CASE_DIALOGUE_MODEL", "gemini-3.8-flash"),
                 contents="\n".join(convo_lines),
                 config=types.GenerateContentConfig(
                     system_instruction=sys_prompt,
                     response_mime_type="application/json",
                     temperature=0.65,
+                    max_output_tokens=2048,
+                    thinking_config=types.ThinkingConfig(thinking_level="low"),
                 ),
             )
-            parsed = json.loads(resp.text or "{}")
+            raw = (resp.text or "").strip()
+            start, end = raw.find("{"), raw.rfind("}")
+            parsed = json.loads(raw[start : end + 1] if start >= 0 and end > start else "{}")
             if parsed.get("reply"):
+                clue_id = str(parsed.get("revealed_clue_id") or "")
+                if clue_id not in valid_clue_ids or template.is_real_character:
+                    clue_id = ""
                 return {
                     "reply": str(parsed["reply"]).strip(),
                     "choices": [str(c) for c in (parsed.get("choices") or [])][:3],
                     "pressure_spike": bool(parsed.get("pressure_spike", not template.is_real_character)),
-                    "revealed_clue_id": str(parsed.get("revealed_clue_id") or ""),
+                    # The scripted stage's clue is the floor: every real exchange at that stage
+                    # surfaces it, so Awareness can grow even when the model names none.
+                    "revealed_clue_id": clue_id or stage_clue,
                 }
         except Exception:
-            pass
+            logger.warning("Gemini case dialogue failed; using fallback", exc_info=True)
 
     # 2. Secondary Engine: OpenRouter (if configured)
     or_key = getattr(settings, "OPENROUTER_API_KEY", "").strip()
@@ -138,7 +171,11 @@ def generate_counterparty_turn(
                             "reply": str(parsed["reply"]),
                             "choices": list(parsed.get("choices") or [])[:3],
                             "pressure_spike": bool(parsed.get("pressure_spike", not template.is_real_character)),
-                            "revealed_clue_id": str(parsed.get("revealed_clue_id") or ""),
+                            "revealed_clue_id": (
+                                str(parsed.get("revealed_clue_id") or "")
+                                if str(parsed.get("revealed_clue_id") or "") in valid_clue_ids
+                                else ""
+                            ) or stage_clue,
                         }
         except Exception:
             pass

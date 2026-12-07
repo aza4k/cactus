@@ -30,6 +30,8 @@ class _PetChatScreenState extends ConsumerState<PetChatScreen> {
   Map<String, dynamic> _state = const {};
   bool _loading = true;
   bool _sending = false;
+  // True once the first streamed words arrived: the reply bubble replaces the typing dots.
+  bool _streaming = false;
   String _mode = 'chat'; // chat | check
   bool _voice = false;
 
@@ -134,7 +136,11 @@ class _PetChatScreenState extends ConsumerState<PetChatScreen> {
     _toBottom();
 
     try {
-      final res = await ref
+      final Map<String, dynamic> res;
+      if (imageBase64 == null && sendMode == 'chat') {
+        res = await _receiveStream(lang, body);
+      } else {
+        res = await ref
           .read(companionRepositoryProvider)
           .send(
             lang: lang,
@@ -144,8 +150,11 @@ class _PetChatScreenState extends ConsumerState<PetChatScreen> {
             imageMime: imageMime,
             voice: _voice,
           );
+      }
       if (!mounted) return;
       setState(() {
+        if (_streaming) _messages.removeLast(); // the live reply bubble
+        _streaming = false;
         _messages.removeLast();
         _messages.add(Map<String, dynamic>.from(res['user_message'] as Map));
         _messages.add(Map<String, dynamic>.from(res['message'] as Map));
@@ -172,7 +181,7 @@ class _PetChatScreenState extends ConsumerState<PetChatScreen> {
       }
     } on DioException catch (e) {
       if (!mounted) return;
-      setState(() => _messages.removeLast());
+      setState(_dropPending);
       final code = e.response?.statusCode;
       _toast(
         code == 429
@@ -184,11 +193,43 @@ class _PetChatScreenState extends ConsumerState<PetChatScreen> {
       if (code == 403 || code == 409) _load();
     } catch (_) {
       if (!mounted) return;
-      setState(() => _messages.removeLast());
+      setState(_dropPending);
       _toast('pet_send_error');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  /// Removes the optimistic user message (and a half-streamed reply) after a failed send.
+  void _dropPending() {
+    if (_streaming && _messages.isNotEmpty) _messages.removeLast();
+    _streaming = false;
+    if (_messages.isNotEmpty) _messages.removeLast();
+  }
+
+  /// Shows the pet's reply word by word and returns the final "done" payload.
+  Future<Map<String, dynamic>> _receiveStream(String lang, String body) async {
+    final buffer = StringBuffer();
+    await for (final ev in ref
+        .read(companionRepositoryProvider)
+        .sendStream(lang: lang, text: body, voice: _voice)) {
+      if (!mounted) break;
+      if (ev['type'] == 'delta') {
+        buffer.write(ev['text'] ?? '');
+        setState(() {
+          if (!_streaming) {
+            _streaming = true;
+            _messages.add({'role': 'pet', 'mode': 'chat', 'text': ''});
+          }
+          _messages.last = {..._messages.last, 'text': buffer.toString()};
+        });
+        _toBottom();
+      } else if (ev['type'] == 'done' || ev['message'] is Map) {
+        // "done" event, or an older server that answered with one plain JSON reply.
+        return ev;
+      }
+    }
+    throw StateError('stream ended without a reply');
   }
 
   Future<void> _pickScreenshot() async {
@@ -275,7 +316,7 @@ class _PetChatScreenState extends ConsumerState<PetChatScreen> {
                             Text(
                               _sending
                                   ? S.tr(lang, 'pet_typing')
-                                  : '${S.tr(lang, 'pet_lvl_short')} $_level · ${_state['model_label'] ?? ''}',
+                                  : '${S.tr(lang, 'pet_lvl_short')} $_level',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: _sending
@@ -365,7 +406,8 @@ class _PetChatScreenState extends ConsumerState<PetChatScreen> {
                                   8,
                                 ),
                                 itemCount:
-                                    _messages.length + (_sending ? 1 : 0),
+                                    _messages.length +
+                                    (_sending && !_streaming ? 1 : 0),
                                 itemBuilder: (_, i) {
                                   if (i == _messages.length) {
                                     return const _TypingBubble();

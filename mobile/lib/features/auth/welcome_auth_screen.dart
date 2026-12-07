@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../core/config/app_env.dart';
 import '../../core/l10n/strings.dart';
 import '../../core/state/app_providers.dart';
 import '../../core/theme/cactus_theme.dart';
@@ -31,6 +32,20 @@ class _WelcomeAuthScreenState extends ConsumerState<WelcomeAuthScreen> {
     setState(() {
       _moodIdx = (_moodIdx + 1) % _showcaseMoods.length;
     });
+  }
+
+  Future<void> _google() async {
+    final pending = await ref.read(authProvider.notifier).signInWithGoogle();
+    if (pending == null || !mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => _UsernameSheet(pending: pending),
+    );
   }
 
   void _openAuth(BuildContext context, {required bool isRegister}) {
@@ -282,6 +297,16 @@ class _WelcomeAuthScreenState extends ConsumerState<WelcomeAuthScreen> {
                         ? null
                         : () => _openAuth(context, isRegister: true),
                   ),
+                  if (AppEnv.googleServerClientId.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    DuoButton(
+                      label: S.tr(lang, 'google_continue'),
+                      icon: LucideIcons.logIn,
+                      isPrimary: false,
+                      loading: auth.busy,
+                      onPressed: auth.busy ? null : _google,
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   DuoButton(
                     label: S.tr(lang, 'have_acc_btn'),
@@ -295,6 +320,96 @@ class _WelcomeAuthScreenState extends ConsumerState<WelcomeAuthScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// New Google account: pick the public username (prefilled from the Google email).
+class _UsernameSheet extends ConsumerStatefulWidget {
+  final GoogleSignUp pending;
+  const _UsernameSheet({required this.pending});
+
+  @override
+  ConsumerState<_UsernameSheet> createState() => _UsernameSheetState();
+}
+
+class _UsernameSheetState extends ConsumerState<_UsernameSheet> {
+  static final _rule = RegExp(r'^[A-Za-z0-9_.]{3,24}$');
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.pending.suggestedUsername);
+  String? _localError;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final lang = ref.read(localeProvider);
+    final name = _ctrl.text.trim();
+    if (!_rule.hasMatch(name)) {
+      setState(() => _localError = S.tr(lang, 'google_username_rule'));
+      return;
+    }
+    setState(() => _localError = null);
+    final ok = await ref
+        .read(authProvider.notifier)
+        .completeGoogleSignUp(widget.pending, name);
+    if (ok && mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lang = ref.watch(localeProvider);
+    final auth = ref.watch(authProvider);
+    final pal = CactusPalette.of(context);
+    final error = _localError ?? auth.error;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        20 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            S.tr(lang, 'google_pick_username_title'),
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            S.tr(lang, 'google_pick_username_body')
+                .replaceAll('{email}', widget.pending.email),
+            style: TextStyle(fontSize: 13.5, color: pal.inkSecondary),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _ctrl,
+            autofocus: true,
+            autocorrect: false,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              prefixText: '@',
+              labelText: S.tr(lang, 'google_username_hint'),
+              helperText: S.tr(lang, 'google_username_rule'),
+              helperMaxLines: 2,
+              errorText: error,
+              errorMaxLines: 3,
+            ),
+          ),
+          const SizedBox(height: 18),
+          DuoButton(
+            label: S.tr(lang, 'google_finish'),
+            loading: auth.busy,
+            onPressed: auth.busy ? null : _submit,
+          ),
+        ],
       ),
     );
   }

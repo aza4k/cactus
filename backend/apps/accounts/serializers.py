@@ -23,7 +23,7 @@ def live_streak(profile) -> int:
 
 
 def serialize_full_user(user: User, lang_override: str | None = None) -> dict:
-    lang = lang_override or user.language or "uz"
+    lang = lang_override or user.language or "ru"
     profile = get_or_create_profile(user)
     level_info = compute_level_info(profile.total_xp)
     perks = get_unlocked_perks(profile, lang=lang)
@@ -46,6 +46,8 @@ def serialize_full_user(user: User, lang_override: str | None = None) -> dict:
         "language": user.language,
         "theme_preference": user.theme_preference,
         "is_guest": user.is_guest,
+        "has_password": user.has_usable_password(),
+        "google_linked": bool(user.google_sub),
         "role": user.role,
         "avatar_seed": user.avatar_seed,
         "has_serial_slayer_title": user.has_serial_slayer_title,

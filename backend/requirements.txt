@@ -20,6 +20,10 @@ redis==8.2.0
 python-dotenv==1.2.4
 httpx==0.28.1
 
+# Google sign-in: ID token signature check
+google-auth==2.63.3
+requests==2.34.2
+
 # AI counterparty + voice (optional at runtime; the app falls back to scripted dialogue)
 google-genai==3.6.1
 edge-tts==7.3.1

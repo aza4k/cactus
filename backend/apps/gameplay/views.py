@@ -17,7 +17,8 @@ from apps.progression.engine import (
 )
 from apps.progression.models import CityActivity, StatContributionLog
 from apps.scenarios.models import DailyChallenge, DailyCompletion, ScenarioTemplate
-from apps.voice_sim.tts_service import synthesize_call_audio
+from apps.scenarios.counterparty_i18n import counterparty_for
+from apps.voice_sim.tts_service import tts_audio_url
 from .ai_orchestrator import generate_counterparty_turn
 from .models import GameSession, SessionTurn
 
@@ -141,7 +142,7 @@ def _is_resistance_reply(text: str) -> bool:
     return bool(RESISTANCE_PATTERN.search(text or ""))
 
 
-def _serialize_session_state(session: GameSession, profile, lang: str = "uz") -> dict:
+def _serialize_session_state(session: GameSession, profile, lang: str = "ru") -> dict:
     template = session.template
     loc = template.translations.get(lang) or template.translations.get("en", {})
     perks = get_unlocked_perks(profile, lang=lang)
@@ -200,10 +201,16 @@ def _serialize_session_state(session: GameSession, profile, lang: str = "uz") ->
         for tr in session.turns.all()
     ]
 
+    # Pressure Proof synergy (Speed 30 + Resilience 30): under deadline attacks the timer slows
+    # at least like Speed Lv.10 and pressure tactics are highlighted.
+    pressure_proof = "pressure_proof" in syn_codes and template.uses_urgency
+    timer_multiplier = perks["timer_speed_multiplier"]
+    if pressure_proof:
+        timer_multiplier = min(timer_multiplier, round(1 / 1.15, 4))
     effective_time_limit = (
         0
         if session.is_replay_practice
-        else round(template.time_limit_seconds / perks["timer_speed_multiplier"])
+        else round(template.time_limit_seconds / timer_multiplier)
     )
     pressure_timer_enabled = has_pressure_timer(template) and not session.is_replay_practice
     drain_per_spike = pressure_drain_per_spike(perks)
@@ -216,7 +223,7 @@ def _serialize_session_state(session: GameSession, profile, lang: str = "uz") ->
             None,
         )
         if last_spoken:
-            latest_audio_url = synthesize_call_audio(
+            latest_audio_url = tts_audio_url(
                 last_spoken,
                 lang=lang,
                 urgent=not template.is_real_character,
@@ -232,8 +239,8 @@ def _serialize_session_state(session: GameSession, profile, lang: str = "uz") ->
         "channel": template.channel,
         "difficulty": template.difficulty,
         "is_boss_scenario": template.is_boss_scenario,
-        "counterparty_name": template.counterparty_name,
-        "counterparty_role": template.counterparty_role,
+        "counterparty_name": counterparty_for(template, lang)[0],
+        "counterparty_role": counterparty_for(template, lang)[1],
         "uses_authority": template.uses_authority,
         "uses_urgency": template.uses_urgency,
         "title": loc.get("title", template.slug),
@@ -282,12 +289,21 @@ def _serialize_session_state(session: GameSession, profile, lang: str = "uz") ->
                 if "attention_zone" in active_perks
                 else None
             ),
-            "urgency_highlight_enabled": "urgency_highlight" in active_perks,
+            "urgency_highlight_enabled": "urgency_highlight" in active_perks or pressure_proof,
+            "pressure_proof_active": pressure_proof,
+            # Awareness Lv.10: how many red flags this case hides (fraud cases only).
+            "clue_count": (
+                len(clues_raw)
+                if "subtle_pulse" in active_perks and clues_raw and not template.is_real_character
+                else None
+            ),
             "authority_audit_banner": (
                 "authority_claim_flag" in active_perks and template.uses_authority
             ),
             "artificial_deadline_warning": (
-                "artificial_deadline_tag" in active_perks and template.uses_urgency and not template.is_real_character
+                ("artificial_deadline_tag" in active_perks or pressure_proof)
+                and template.uses_urgency
+                and not template.is_real_character
             ),
             "sixth_sense_available": "sixth_sense" in active_perks and not session.used_sixth_sense,
             "quick_verify_available": "quick_verify" in active_perks and not session.used_quick_verify,
@@ -302,7 +318,7 @@ class StartGameView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        lang = request.data.get("language") or request.user.language or "uz"
+        lang = request.data.get("language") or request.user.language or "ru"
         profile = get_or_create_profile(request.user)
         template_id = request.data.get("template_id")
         channel = request.data.get("channel")
@@ -411,7 +427,7 @@ class SessionActionView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, session_id):
-        lang = request.data.get("language") or request.user.language or "uz"
+        lang = request.data.get("language") or request.user.language or "ru"
         profile = get_or_create_profile(request.user)
         session = (
             GameSession.objects.select_related("template")
@@ -568,10 +584,15 @@ class SessionActionView(APIView):
             session.counterparty_gave_up = True
             extra_payload["counterparty_gave_up"] = True
         else:
-            history = [
-                {"role": "user" if idx % 2 else "assistant", "content": t.counterparty_reply}
-                for idx, t in enumerate(session.turns.all())
-            ]
+            # Each turn is one exchange: the player's line, then the counterparty's reply.
+            history = []
+            for t in session.turns.all():
+                if t.action_type == "tool":
+                    continue
+                if t.player_input:
+                    history.append({"role": "user", "content": t.player_input})
+                if t.counterparty_reply:
+                    history.append({"role": "assistant", "content": t.counterparty_reply})
             ai_out = generate_counterparty_turn(
                 template=template,
                 profile=profile,
@@ -623,7 +644,7 @@ class SubmitVerdictView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, session_id):
-        lang = request.data.get("language") or request.user.language or "uz"
+        lang = request.data.get("language") or request.user.language or "ru"
         profile = get_or_create_profile(request.user)
         session = (
             GameSession.objects.select_related("template")
@@ -1042,7 +1063,7 @@ class GameHistoryView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         profile = get_or_create_profile(request.user)
         synergies = get_synergies(profile, lang=lang)
         detective_mode = any(s["code"] == "detective_mode" and s["unlocked"] for s in synergies)

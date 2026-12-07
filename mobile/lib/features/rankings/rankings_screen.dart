@@ -38,12 +38,24 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
   }
 
   Future<void> _load(String lang) async {
+    final repo = ref.read(rankingsRepositoryProvider);
+    var fresh = false;
     setState(() {
-      _loading = true;
+      _loading = _data == null;
       _loadError = false;
     });
+    if (_data == null) {
+      repo.fetchLeaderboards(lang, cachedOnly: true).then((cached) {
+        if (!mounted || fresh) return;
+        setState(() {
+          _data = cached;
+          _loading = false;
+        });
+      }).catchError((_) {});
+    }
     try {
-      final data = await ref.read(rankingsRepositoryProvider).fetchLeaderboards(lang);
+      final data = await repo.fetchLeaderboards(lang);
+      fresh = true;
       if (mounted) {
         setState(() {
           _data = data;
@@ -54,7 +66,7 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _loadError = true;
+          _loadError = _data == null;
         });
       }
     }
@@ -68,6 +80,12 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
         .take(_board == 'hall_of_fame' ? 100 : 30)
         .toList();
   }
+
+  List<Map<String, dynamic>> _contenders() =>
+      ((_data?['hall_of_fame_contenders'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
 
   @override
   Widget build(BuildContext context) {
@@ -147,6 +165,31 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
                 ],
               ),
             )
+          else if (_board == 'hall_of_fame') ...[
+            _HallInfoCard(lang: lang),
+            const SizedBox(height: 14),
+            if (rows.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  S.tr(lang, 'hof_empty'),
+                  style: TextStyle(color: pal.inkSecondary, height: 1.4),
+                ),
+              )
+            else
+              for (var i = 0; i < rows.length; i++)
+                _RankRow(row: rows[i], index: i, board: _board, lang: lang),
+            if (_contenders().isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text(
+                S.tr(lang, 'hof_contenders'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              for (final (i, r) in _contenders().indexed)
+                _RankRow(row: r, index: i, board: 'contenders', lang: lang),
+            ],
+          ]
           else if (rows.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 30),
@@ -290,6 +333,9 @@ class _RankRow extends StatelessWidget {
     final tierTitle = S.reputationTierTitle(lang, rep, hof: board == 'hall_of_fame');
 
     String trailing = '$rep';
+    if (board == 'contenders') {
+      trailing = '−${(r['rep_to_go'] as num?)?.toInt() ?? (100 - rep)}';
+    }
     if (board == 'hall_of_fame') {
       final at = DateTime.tryParse((r['inducted_at'] ?? '').toString());
       if (at != null) trailing = DateFormat('dd.MM.yyyy').format(at.toLocal());
@@ -331,7 +377,7 @@ class _RankRow extends StatelessWidget {
                 UserAvatar(
                   seed: (r['avatar_seed'] ?? uname).toString(),
                   size: 44,
-                  borderColor: masterAura ? CactusColors.lime : null,
+                  borderColor: masterAura ? ReputationBadge.gold : null,
                 ),
                 Positioned(
                   right: -3,
@@ -377,12 +423,57 @@ class _RankRow extends StatelessWidget {
                     color: pal.accentInk,
                   ),
                 ),
-                if (board != 'hall_of_fame')
+                if (board == 'contenders')
+                  Text(S.tr(lang, 'hof_to_go'), style: TextStyle(fontSize: 11, color: pal.inkMuted))
+                else if (board != 'hall_of_fame')
                   Text(S.tr(lang, 'rep_short'), style: TextStyle(fontSize: 11, color: pal.inkMuted)),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+/// What the Hall of Fame is and how to get in (GDD Layer 3: Reputation 100 or all skills 50/50).
+class _HallInfoCard extends StatelessWidget {
+  final String lang;
+  const _HallInfoCard({required this.lang});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = CactusPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: pal.surface1,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: ReputationBadge.gold.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const ReputationBadge(reputation: 100, hallOfFame: true, size: 38),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  S.tr(lang, 'hof_info_title'),
+                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  S.tr(lang, 'hof_info_body'),
+                  style: TextStyle(fontSize: 13, height: 1.4, color: pal.inkSecondary),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

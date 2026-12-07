@@ -1,8 +1,12 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import '../config/app_env.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/strings.dart';
 import '../network/api_client.dart';
+import '../network/response_cache.dart';
 import '../repositories/companion_repository.dart';
 import '../repositories/game_repository.dart';
 import '../repositories/progression_repository.dart';
@@ -81,6 +85,15 @@ final preferencesProvider = StateNotifierProvider<PreferencesNotifier, AppPrefer
   (ref) => PreferencesNotifier(),
 );
 
+/// A Google account that is not registered yet: the app asks for a username, then calls
+/// [AuthNotifier.completeGoogleSignUp].
+class GoogleSignUp {
+  final String idToken;
+  final String suggestedUsername;
+  final String email;
+  const GoogleSignUp({required this.idToken, required this.suggestedUsername, required this.email});
+}
+
 class LocaleNotifier extends StateNotifier<String> {
   LocaleNotifier() : super('ru') {
     _load();
@@ -92,10 +105,12 @@ class LocaleNotifier extends StateNotifier<String> {
     if (saved != null && ['uz', 'ru', 'en'].contains(saved)) {
       state = saved;
     }
+    CactusApiClient.language = state;
   }
 
   Future<void> setLang(String lang) async {
     state = lang;
+    CactusApiClient.language = lang;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('cactus_lang', lang);
   }
@@ -187,14 +202,35 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = const AuthState(initializing: false);
       return;
     }
+    final lang = ref.read(localeProvider);
+    // Open the app at once with the last known profile; the fresh one replaces it below.
     try {
-      final lang = ref.read(localeProvider);
+      final cached = await _api.dio.get(
+        '/api/v1/auth/me/',
+        queryParameters: {'lang': lang},
+        options: Options(extra: {ResponseCache.cacheOnly: true}),
+      );
+      state = AuthState(
+        initializing: false,
+        user: Map<String, dynamic>.from(cached.data['user'] as Map),
+      );
+    } catch (_) {}
+    try {
       final res = await _api.dio.get('/api/v1/auth/me/', queryParameters: {'lang': lang});
       final u = Map<String, dynamic>.from(res.data['user'] as Map);
       state = AuthState(initializing: false, user: u);
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 401 || code == 403) {
+        // The session really ended (refresh failed too): sign out.
+        await _api.clearTokens();
+        state = const AuthState(initializing: false);
+      } else if (state.initializing) {
+        // Slow or no network and nothing cached: keep the tokens for the next try.
+        state = const AuthState(initializing: false);
+      }
     } catch (_) {
-      await _api.clearTokens();
-      state = const AuthState(initializing: false);
+      if (state.initializing) state = const AuthState(initializing: false);
     }
   }
 
@@ -250,7 +286,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         data: {'identifier': identifier, 'password': password},
       );
       final tokens = res.data['tokens'] as Map;
-      await _api.saveTokens(tokens['access'] as String, tokens['refresh'] as String);
+      await _api.signIn(tokens['access'] as String, tokens['refresh'] as String);
       final userMap = Map<String, dynamic>.from(res.data['user'] as Map);
       if (userMap['language'] is String) {
         ref.read(localeProvider.notifier).setLang(userMap['language'] as String);
@@ -261,6 +297,72 @@ class AuthNotifier extends StateNotifier<AuthState> {
       state = state.copyWith(busy: false, error: _extractErr(e, lang));
       return false;
     }
+  }
+
+  static bool _googleReady = false;
+
+  /// Google one-tap sign-in. Returns null when signed in, a [GoogleSignUp] when the account is
+  /// new and needs a username, or throws nothing: errors land in `state.error`.
+  Future<GoogleSignUp?> signInWithGoogle() async {
+    state = state.copyWith(busy: true, error: null);
+    final lang = ref.read(localeProvider);
+    try {
+      final google = GoogleSignIn.instance;
+      if (!_googleReady) {
+        await google.initialize(serverClientId: AppEnv.googleServerClientId);
+        _googleReady = true;
+      }
+      final account = await google.authenticate();
+      final idToken = account.authentication.idToken;
+      if (idToken == null) throw StateError('no id token');
+      final pending = await _googleExchange(idToken, lang);
+      return pending;
+    } on GoogleSignInException catch (e) {
+      state = state.copyWith(
+        busy: false,
+        error: e.code == GoogleSignInExceptionCode.canceled
+            ? null
+            : S.tr(lang, 'google_failed'),
+      );
+      return null;
+    } catch (e) {
+      state = state.copyWith(busy: false, error: _extractErr(e, lang));
+      return null;
+    }
+  }
+
+  /// Finishes a new Google account with the chosen username. True when signed in.
+  Future<bool> completeGoogleSignUp(GoogleSignUp pending, String username) async {
+    state = state.copyWith(busy: true, error: null);
+    final lang = ref.read(localeProvider);
+    try {
+      final again = await _googleExchange(pending.idToken, lang, username: username.trim());
+      return again == null && state.isLoggedIn;
+    } catch (e) {
+      state = state.copyWith(busy: false, error: _extractErr(e, lang));
+      return false;
+    }
+  }
+
+  Future<GoogleSignUp?> _googleExchange(String idToken, String lang, {String? username}) async {
+    final res = await _api.dio.post(
+      '/api/v1/auth/google/',
+      data: {'id_token': idToken, 'language': lang, 'username': ?username},
+    );
+    final data = Map<String, dynamic>.from(res.data as Map);
+    if (data['needs_username'] == true) {
+      state = state.copyWith(busy: false);
+      return GoogleSignUp(
+        idToken: idToken,
+        suggestedUsername: data['suggested_username']?.toString() ?? '',
+        email: data['email']?.toString() ?? '',
+      );
+    }
+    final tokens = data['tokens'] as Map;
+    await _api.signIn(tokens['access'] as String, tokens['refresh'] as String);
+    final userMap = Map<String, dynamic>.from(data['user'] as Map);
+    state = AuthState(initializing: false, busy: false, user: userMap);
+    return null;
   }
 
   Future<bool> register({
@@ -283,7 +385,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         },
       );
       final tokens = res.data['tokens'] as Map;
-      await _api.saveTokens(tokens['access'] as String, tokens['refresh'] as String);
+      await _api.signIn(tokens['access'] as String, tokens['refresh'] as String);
       state = AuthState(
         initializing: false,
         busy: false,
@@ -298,6 +400,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> logout() async {
     await _api.clearTokens();
+    if (_googleReady) {
+      try {
+        await GoogleSignIn.instance.signOut();
+      } catch (_) {}
+    }
     state = const AuthState(initializing: false);
   }
 
@@ -308,7 +415,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       await _api.dio.delete(
         '/api/v1/auth/me/',
-        data: {'password': ?password},
+        data: {'password': ?password, 'language': lang},
       );
       await _api.clearTokens();
       state = const AuthState(initializing: false);

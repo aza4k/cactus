@@ -1316,7 +1316,9 @@ class _CactusSettingsScreenState extends ConsumerState<CactusSettingsScreen> {
   /// re-enter their password.
   Future<void> _confirmDeleteAccount(String lang) async {
     final pal = CactusPalette.of(context);
-    final isGuest = ref.read(authProvider).user?['is_guest'] == true;
+    final me = ref.read(authProvider).user;
+    // Guests and Google-only accounts have no password to type.
+    final isGuest = me?['is_guest'] == true || me?['has_password'] == false;
     final pwdCtrl = TextEditingController();
     String? error;
     bool busy = false;

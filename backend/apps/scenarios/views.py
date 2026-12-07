@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from apps.accounts.serializers import live_streak
 from apps.gameplay.models import GameSession
 from apps.progression.engine import get_or_create_profile
+from .counterparty_i18n import counterparty_for
 from .models import DailyChallenge, DailyCompletion, ScenarioTemplate
 
 
@@ -13,10 +14,11 @@ def serialize_scenario_card(
     template: ScenarioTemplate,
     user_rep: int,
     hof: bool,
-    lang: str = "uz",
+    lang: str = "ru",
     completed_ids: set | None = None,
 ) -> dict:
     loc = template.translations.get(lang) or template.translations.get("en", {})
+    cp_name, cp_role = counterparty_for(template, lang)
     en_loc = template.translations.get("en", {})
     eff_rep = 100 if hof else user_rep
     locked = eff_rep < template.required_reputation
@@ -49,11 +51,11 @@ def serialize_scenario_card(
             else None
         ),
         "season_active": template.boss_available_on(timezone.localdate()),
-        "counterparty_name": template.counterparty_name,
-        "counterparty_role": template.counterparty_role,
+        "counterparty_name": cp_name,
+        "counterparty_role": cp_role,
         "time_limit_seconds": template.time_limit_seconds,
         "title": loc.get("title", template.slug),
-        "subtitle": loc.get("subtitle", template.counterparty_role),
+        "subtitle": loc.get("subtitle", cp_role),
         "briefing": loc.get("briefing", ""),
         "clues_total": len(loc.get("clues", [])),
     }
@@ -63,7 +65,7 @@ class ScenarioListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         channel = request.query_params.get("channel")
         profile = get_or_create_profile(request.user)
 
@@ -118,7 +120,7 @@ class DailyChallengeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         profile = get_or_create_profile(request.user)
         today = timezone.localdate()
 

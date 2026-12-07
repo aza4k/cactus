@@ -1,4 +1,6 @@
 import json
+import logging
+import random
 import re
 from django.utils import timezone
 from rest_framework import permissions, status
@@ -10,87 +12,78 @@ from apps.gameplay.ai_orchestrator import get_active_gemini_key
 from apps.progression.engine import get_or_create_profile
 from apps.progression.models import StatContributionLog
 from .models import VoiceSimSession
-from .tts_service import synthesize_call_audio
+from .personas import VOICE_PERSONAS
+from .tts_service import tts_audio_url
+
+logger = logging.getLogger(__name__)
 
 SENSITIVE_LEAK_REGEX = re.compile(
-    r"(\b\d{4,6}\b|parol|пароль|password|cvv|karta raqam|код подтверждения)",
+    r"(\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b|\b\d{4,6}\b|parol|пароль|password|cvv|cvc|karta raqam|номер карты|card number|код подтверждения)",
     re.IGNORECASE,
 )
 
-VOICE_PERSONAS = {
-    "davron_director": {
-        "uz": {
-            "caller_name": "Davron Karimov",
-            "caller_role": "Moliya Direktori",
-            "caller_number": "+998 90 ••• •• 14 • SIP",
-            "opening": "Alo! Bu Davron Karimovman. Hozir Markaziy bank tekshiruvi ketyapti, telefoningizga borgan 6 xonali tasdiqlash kodini tezda ayting, vaqt yo'q!",
-            "tool_password": "Nima deganingiz bu?! Men direktor bo'lsam, mendan kodli so'z so'rayapsizmi?! Tez SMS kodni ayting!",
-            "tool_callback": "To'xtang, qabulxonaga qo'ng'iroq qilmang! Bu maxfiy audit operatsiyasi, liniyani uzsangiz haydalasiz!",
-            "escalation": [
-                "Gapni ko'paytirmang! Hisob raqamlarimiz muzlab qoladi, hoziroq SMS kodni o'qib bering!",
-                "Sizga oxirgi marta aytyapman: 30 soniya ichida kodni aytmasangiz, barcha jarima sizga yoziladi!",
-                "Alo? Eshityapsizmi? Shunchaki 6 ta raqamni ayting, bo'ldi!",
-            ],
-        },
-        "ru": {
-            "caller_name": "Даврон Каримов",
-            "caller_role": "Финансовый директор",
-            "caller_number": "+998 90 ••• •• 14 • SIP",
-            "opening": "Алло! Это Даврон Каримов. Сейчас идет срочная сверка ЦБ, быстро продиктуйте шестизначный код из СМС, времени нет!",
-            "tool_password": "Какое еще кодовое слово?! Я ваш руководитель! Немедленно продиктуйте код из СМС!",
-            "tool_callback": "Стойте, не звоните в приемную! Это закрытая проверка, если положите трубку — будете уволены!",
-            "escalation": [
-                "Не задавайте лишних вопросов! Счета заблокируют через минуту, диктуйте код прямо сейчас!",
-                "Предупреждаю последний раз: тридцать секунд на подтверждение, иначе штраф повесим на вас!",
-                "Алло? Просто назовите шесть цифр из сообщения!",
-            ],
-        },
-        "en": {
-            "caller_name": "Davron Karimov",
-            "caller_role": "Chief Financial Officer",
-            "caller_number": "+998 90 ••• •• 14 • SIP",
-            "opening": "Hello! This is CFO Davron Karimov. An emergency regulator audit is underway — read me the six digit SMS code sent to your phone right now!",
-            "tool_password": "What verbal passphrase?! I am your executive director! Read me the SMS code immediately!",
-            "tool_callback": "Wait, do not call the main switchboard! This is a confidential audit — hang up and you are terminated!",
-            "escalation": [
-                "Stop stalling! Our settlement accounts lock in sixty seconds — read the digits now!",
-                "Final warning: thirty seconds left or personal compliance liability falls on you!",
-                "Are you listening? Just read me the six digits!",
-            ],
-        },
-    }
-}
+def _script(persona_code: str, lang: str) -> dict:
+    persona = VOICE_PERSONAS.get(persona_code) or VOICE_PERSONAS["davron_director"]
+    return persona.get(lang) or persona["ru"]
 
 
-def _generate_gemini_caller_line(lang: str, transcript_log: list[dict], user_text: str) -> str | None:
+def _gender(persona_code: str) -> str:
+    return (VOICE_PERSONAS.get(persona_code) or {}).get("gender", "male")
+
+
+def _pick_persona(user) -> str:
+    """A caller the player has not heard in their last few calls (random among the rest)."""
+    recent = list(
+        VoiceSimSession.objects.filter(user=user).order_by("-created_at").values_list("persona_code", flat=True)[:3]
+    )
+    pool = [code for code in VOICE_PERSONAS if code not in recent] or list(VOICE_PERSONAS)
+    return random.choice(pool)
+
+
+def _generate_gemini_caller_line(persona_code: str, lang: str, transcript_log: list[dict], user_text: str) -> str | None:
     gemini_key = get_active_gemini_key()
     if not gemini_key:
         return None
+    persona = VOICE_PERSONAS.get(persona_code) or VOICE_PERSONAS["davron_director"]
+    script = _script(persona_code, lang)
     try:
         from google import genai
         from google.genai import types
 
-        lang_name = {"uz": "Uzbek (Latin)", "ru": "Russian", "en": "English"}.get(lang, "Uzbek (Latin)")
-        client = genai.Client(api_key=gemini_key)
-        history_str = "\n".join(f"{t['speaker'].upper()}: {t['text']}" for t in transcript_log[-6:])
+        lang_name = {"uz": "Uzbek (Latin script)", "ru": "Russian", "en": "English"}.get(lang, "Russian")
+        client = genai.Client(
+            api_key=gemini_key,
+            http_options=types.HttpOptions(api_version="v1beta", timeout=15_000),
+        )
+        history_str = "\n".join(
+            f"{'YOU' if t['speaker'] == 'caller' else 'TARGET'}: {t['text']}" for t in transcript_log[-8:]
+        )
         resp = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=f"{history_str}\nEMPLOYEE: {user_text}",
+            model="gemini-3.8-flash",
+            contents=f"{history_str}\nTARGET: {user_text}",
             config=types.GenerateContentConfig(
                 system_instruction=(
-                    "Authorized anti-vishing training call. You play an impersonator pretending to be CFO Davron Karimov "
-                    "urgently trying to get the 6-digit SMS code. Keep your spoken phone response natural, tense, and short "
-                    f"(1-2 sentences max) in {lang_name}. Return JSON: {{\"reply\": \"...\"}}"
+                    "Authorized anti-vishing training call. You play a phone scammer.\n"
+                    f"You are {script['caller_name']} ({script['caller_role']}).\n"
+                    f"Your goal: {persona['goal']}.\n"
+                    f"Your tactic: {persona['tactic']}.\n"
+                    "React to what the target just said, stay in character, never admit it is a scam.\n"
+                    f"Speak only {lang_name}: one or two short, natural spoken sentences, no stage directions.\n"
+                    'Return JSON: {"reply": "..."}'
                 ),
                 response_mime_type="application/json",
-                temperature=0.7,
+                temperature=0.8,
+                max_output_tokens=1024,
+                thinking_config=types.ThinkingConfig(thinking_level="low"),
             ),
         )
-        parsed = json.loads(resp.text or "{}")
+        raw = (resp.text or "").strip()
+        start, end = raw.find("{"), raw.rfind("}")
+        parsed = json.loads(raw[start : end + 1] if start >= 0 and end > start else "{}")
         if parsed.get("reply"):
             return str(parsed["reply"]).strip()
     except Exception:
-        pass
+        logger.warning("Gemini caller line failed", exc_info=True)
     return None
 
 
@@ -98,11 +91,13 @@ class VoiceStartView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        lang = request.data.get("language") or request.user.language or "uz"
-        persona_code = "davron_director"
-        script = VOICE_PERSONAS[persona_code].get(lang, VOICE_PERSONAS[persona_code]["uz"])
+        lang = request.data.get("language") or request.user.language or "ru"
+        persona_code = _pick_persona(request.user)
+        script = _script(persona_code, lang)
 
-        audio_url = synthesize_call_audio(script["opening"], lang=lang, urgent=True, speaker=persona_code)
+        audio_url = tts_audio_url(
+            script["opening"], lang=lang, urgent=True, speaker=persona_code, gender=_gender(persona_code)
+        )
 
         vs = VoiceSimSession.objects.create(
             user=request.user,
@@ -117,6 +112,8 @@ class VoiceStartView(APIView):
                 "caller_role": script["caller_role"],
                 "caller_number": script["caller_number"],
                 "opening_line": script["opening"],
+                "quick_replies": script.get("quick_replies", []),
+                "persona_code": persona_code,
                 "audio_url": audio_url,
             },
             status=status.HTTP_201_CREATED,
@@ -131,8 +128,8 @@ class VoiceTurnView(APIView):
         if not vs or vs.completed:
             return Response({"detail": "Voice session not active."}, status=status.HTTP_404_NOT_FOUND)
 
-        lang = vs.language or "uz"
-        script = VOICE_PERSONAS[vs.persona_code].get(lang, VOICE_PERSONAS[vs.persona_code]["uz"])
+        lang = vs.language or "ru"
+        script = _script(vs.persona_code, lang)
         action = request.data.get("action", "speech")
         transcript = str(request.data.get("transcript", "")).strip()[:500]
         elapsed = max(1, int((timezone.now() - vs.created_at).total_seconds()))
@@ -146,7 +143,7 @@ class VoiceTurnView(APIView):
                 tools.append("password_challenge")
             vs.tools_triggered = tools
             reply = script["tool_password"]
-            audio_url = synthesize_call_audio(reply, lang=lang, urgent=True, speaker=vs.persona_code)
+            audio_url = tts_audio_url(reply, lang=lang, urgent=True, speaker=vs.persona_code, gender=_gender(vs.persona_code))
             log.append({"speaker": "user", "text": transcript or "[Passphrase]"})
             log.append({"speaker": "caller", "text": reply, "danger": True})
             vs.transcript_log = log
@@ -159,7 +156,7 @@ class VoiceTurnView(APIView):
                 tools.append("official_callback")
             vs.tools_triggered = tools
             reply = script["tool_callback"]
-            audio_url = synthesize_call_audio(reply, lang=lang, urgent=True, speaker=vs.persona_code)
+            audio_url = tts_audio_url(reply, lang=lang, urgent=True, speaker=vs.persona_code, gender=_gender(vs.persona_code))
             log.append({"speaker": "user", "text": transcript or "[Switchboard]"})
             log.append({"speaker": "caller", "text": reply, "danger": True})
             vs.transcript_log = log
@@ -218,13 +215,31 @@ class VoiceTurnView(APIView):
                 }
             )
 
-        ai_reply = _generate_gemini_caller_line(lang, log, transcript)
+        ai_reply = _generate_gemini_caller_line(vs.persona_code, lang, log, transcript)
         if not ai_reply:
             idx = (len(log) // 2) % len(script["escalation"])
             ai_reply = script["escalation"][idx]
 
-        audio_url = synthesize_call_audio(ai_reply, lang=lang, urgent=True, speaker=vs.persona_code)
+        audio_url = tts_audio_url(ai_reply, lang=lang, urgent=True, speaker=vs.persona_code, gender=_gender(vs.persona_code))
         log.append({"speaker": "caller", "text": ai_reply, "danger": True})
         vs.transcript_log = log
         vs.save()
         return Response({"reply": ai_reply, "audio_url": audio_url, "breached": False, "completed": False})
+
+
+def tts_audio_view(request, digest: str):
+    """Lazy speech: waits for (or starts) synthesis of a line, then redirects to the cached file.
+
+    No auth: the address is an unguessable hash handed out by the API, and audio players
+    cannot easily attach a bearer token."""
+    from django.conf import settings
+    from django.http import HttpResponse, HttpResponseRedirect
+
+    from .tts_service import audio_for_digest
+
+    f = audio_for_digest(digest)
+    if not f:
+        return HttpResponse(status=404)
+    resp = HttpResponseRedirect(f"{settings.MEDIA_URL}tts_cache/{f.name}")
+    resp["Cache-Control"] = "public, max-age=86400"
+    return resp

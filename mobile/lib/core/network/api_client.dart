@@ -2,11 +2,15 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_env.dart';
+import 'response_cache.dart';
 
 class CactusApiClient {
   static const _kAccessKey = 'cactus_access_token';
   static const _kRefreshKey = 'cactus_refresh_token';
   static const _kLegacyBaseUrlKey = 'cactus_api_base_url';
+
+  /// App language, sent as Accept-Language so server messages match the UI.
+  static String language = 'ru';
 
   late final Dio dio;
   String _baseUrl = AppEnv.initialBaseUrl;
@@ -33,7 +37,15 @@ class CactusApiClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          if (options.extra[ResponseCache.cacheOnly] == true) {
+            final cached = await ResponseCache.responseFor(options);
+            if (cached != null) return handler.resolve(cached);
+            return handler.reject(
+              DioException(requestOptions: options, message: 'not cached'),
+            );
+          }
           options.baseUrl = _baseUrl;
+          options.headers['Accept-Language'] = language;
           final prefs = await SharedPreferences.getInstance();
           final token = prefs.getString(_kAccessKey);
           if (token != null && token.isNotEmpty) {
@@ -41,7 +53,21 @@ class CactusApiClient {
           }
           handler.next(options);
         },
+        onResponse: (response, handler) async {
+          final o = response.requestOptions;
+          if (response.statusCode == 200 && ResponseCache.isCacheable(o)) {
+            await ResponseCache.write(o, response.data);
+          }
+          handler.next(response);
+        },
         onError: (err, handler) async {
+          // No network or the server is down: show the last good answer instead of an error.
+          if (ResponseCache.isCacheable(err.requestOptions) &&
+              ResponseCache.isOfflineError(err) &&
+              !kDebugMode) {
+            final cached = await ResponseCache.responseFor(err.requestOptions);
+            if (cached != null) return handler.resolve(cached);
+          }
           if (err.response?.statusCode == 401 &&
               !err.requestOptions.path.contains('/auth/refresh/') &&
               !err.requestOptions.path.contains('/auth/login/')) {
@@ -121,7 +147,14 @@ class CactusApiClient {
     await prefs.setString(_kRefreshKey, refresh);
   }
 
+  /// Stores the tokens of a fresh sign-in and drops cached data of any previous account.
+  Future<void> signIn(String access, String refresh) async {
+    await ResponseCache.clear();
+    await saveTokens(access, refresh);
+  }
+
   Future<void> clearTokens() async {
+    await ResponseCache.clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kAccessKey);
     await prefs.remove(_kRefreshKey);

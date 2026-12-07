@@ -40,9 +40,9 @@ STAT_PERK_DEFINITIONS = {
         {
             "level": 10,
             "code": "subtle_pulse",
-            "en": {"name": "Forensic Focus", "desc": "Subtle visual pulse highlights interactive forensic elements in documents and headers."},
-            "ru": {"name": "Фокус эксперта", "desc": "Легкая пульсация отмечает интерактивные элементы проверки в документах и письмах."},
-            "uz": {"name": "Ekspert nigohi", "desc": "Hujjat va xatlardagi tekshirish mumkin bo'lgan elementlarda mayin vizual puls yonadi."},
+            "en": {"name": "Forensic Focus", "desc": "At the start of a case shows how many red flags it hides, so you know how much to look for."},
+            "ru": {"name": "Фокус эксперта", "desc": "В начале дела показывает, сколько в нём скрыто улик, — вы знаете, сколько искать."},
+            "uz": {"name": "Ekspert nigohi", "desc": "Ish boshida unda nechta shubhali belgi yashiringanini ko'rsatadi — qancha izlash kerakligini bilasiz."},
         },
         {
             "level": 20,

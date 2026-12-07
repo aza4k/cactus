@@ -122,6 +122,23 @@ class PerkSignalsPanel extends StatelessWidget {
         body: '${S.tr(lang, 'perk_sector_body')}: ${S.tr(lang, 'zone_$sector')}',
       ));
     }
+    final clueCount = (signals['clue_count'] as num?)?.toInt() ?? 0;
+    if (clueCount > 0) {
+      items.add(_SignalTile(
+        color: StatColors.awareness,
+        icon: LucideIcons.scanSearch,
+        title: S.tr(lang, 'perk_focus_title'),
+        body: S.tr(lang, 'perk_focus_body').replaceAll('{n}', '$clueCount'),
+      ));
+    }
+    if (signals['pressure_proof_active'] == true) {
+      items.add(_SignalTile(
+        color: StatColors.speed,
+        icon: LucideIcons.shieldHalf,
+        title: S.tr(lang, 'perk_pressure_proof_title'),
+        body: S.tr(lang, 'perk_pressure_proof_body'),
+      ));
+    }
     if (signals['authority_audit_banner'] == true) {
       items.add(_SignalTile(
         color: StatColors.resilience,

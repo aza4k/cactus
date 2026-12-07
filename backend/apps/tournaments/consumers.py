@@ -70,7 +70,7 @@ class TournamentLobbyConsumer(AsyncWebsocketConsumer):
         if not lobby:
             return None
         uname = user.display_name or user.username
-        lang = getattr(user, "language", "uz") or "uz"
+        lang = getattr(user, "language", "ru") or "ru"
         return serialize_lobby(lobby, viewer_username=uname, lang=lang)
 
     @database_sync_to_async

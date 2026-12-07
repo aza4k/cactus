@@ -121,3 +121,58 @@ class DetectLangTests(APITestCase):
         self.assertEqual(detect_lang("Hello, is this message a scam?"), "en")
         self.assertEqual(detect_lang("Бу хабар қаллобликми?"), "uz")
         self.assertEqual(detect_lang("12345", default="ru"), "ru")
+
+
+class CompanionStreamTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="streamer", password="x-Test-123")
+        profile = get_or_create_profile(self.user)
+        profile.reputation = 50
+        profile.save()
+        self.client.force_authenticate(self.user)
+
+    def _collect(self, res) -> list[dict]:
+        import json
+
+        from asgiref.sync import async_to_sync
+
+        async def read():
+            return b"".join([c async for c in res.streaming_content])
+
+        return [json.loads(line) for line in async_to_sync(read)().decode().splitlines() if line]
+
+    def _send(self):
+        return self.client.post(
+            "/api/v1/companion/chat/",
+            {"mode": "chat", "text": "Salom", "stream": True, "language": "uz"},
+            format="json",
+        )
+
+    def test_stream_sends_pieces_then_saved_reply(self):
+        with mock.patch("apps.companion.views.stream_chat_reply", return_value=iter(["Assalomu ", "alaykum!"])):
+            res = self._send()
+            self.assertEqual(res["Content-Type"], "application/x-ndjson; charset=utf-8")
+            events = self._collect(res)
+        self.assertEqual([e["text"] for e in events if e["type"] == "delta"], ["Assalomu ", "alaykum!"])
+        done = events[-1]
+        self.assertEqual(done["type"], "done")
+        self.assertEqual(done["message"]["text"], "Assalomu alaykum!")
+        self.assertGreater(done["energy_spent"], 0)
+        self.assertEqual(CompanionMessage.objects.filter(user=self.user).count(), 2)
+
+    def test_failed_stream_falls_back_for_free(self):
+        def boom(**_):
+            raise RuntimeError("down")
+            yield  # pragma: no cover
+
+        with mock.patch("apps.companion.views.stream_chat_reply", side_effect=boom):
+            events = self._collect(self._send())
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(events[-1]["energy_spent"], 0)
+
+    def test_state_has_no_model_name(self):
+        res = self.client.get("/api/v1/companion/")
+        self.assertNotIn("model_label", res.data)
+        for lvl in res.data["levels"]:
+            self.assertNotIn("model", lvl)
+            self.assertNotIn("model_label", lvl)

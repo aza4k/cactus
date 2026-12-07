@@ -1,4 +1,7 @@
+import 'package:dio/dio.dart';
+
 import '../network/api_client.dart';
+import '../network/response_cache.dart';
 
 /// Clean repository for Live AI Vishing voice simulation sessions.
 class VoiceRepository {
@@ -96,10 +99,11 @@ class RankingsRepository {
   final CactusApiClient _api;
   const RankingsRepository(this._api);
 
-  Future<Map<String, dynamic>> fetchLeaderboards(String lang) async {
+  Future<Map<String, dynamic>> fetchLeaderboards(String lang, {bool cachedOnly = false}) async {
     final res = await _api.dio.get(
       '/api/v1/progression/leaderboards/',
       queryParameters: {'lang': lang},
+      options: cachedOnly ? Options(extra: {ResponseCache.cacheOnly: true}) : null,
     );
     return Map<String, dynamic>.from(res.data as Map);
   }

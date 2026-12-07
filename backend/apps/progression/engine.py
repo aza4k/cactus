@@ -74,7 +74,7 @@ def calculate_elo_delta(player_elo: int, scenario_elo: int, won: bool, level: in
     return round(k * (actual - expected))
 
 
-def get_unlocked_perks(profile: PlayerProfile, lang: str = "uz") -> dict:
+def get_unlocked_perks(profile: PlayerProfile, lang: str = "ru") -> dict:
     today = timezone.localdate()
     eagle_eye_ready = (
         profile.awareness >= 50 and profile.eagle_eye_last_used_date != today
@@ -124,7 +124,7 @@ def get_unlocked_perks(profile: PlayerProfile, lang: str = "uz") -> dict:
     }
 
 
-def get_synergies(profile: PlayerProfile, lang: str = "uz") -> list[dict]:
+def get_synergies(profile: PlayerProfile, lang: str = "ru") -> list[dict]:
     stat_map = {
         "awareness": profile.awareness,
         "intuition": profile.intuition,
@@ -150,7 +150,7 @@ def get_synergies(profile: PlayerProfile, lang: str = "uz") -> list[dict]:
     return results
 
 
-def get_reputation_tier(score: int, hall_of_fame_unlocked: bool = False, lang: str = "uz") -> dict:
+def get_reputation_tier(score: int, hall_of_fame_unlocked: bool = False, lang: str = "ru") -> dict:
     effective = 100 if hall_of_fame_unlocked else max(0, min(100, score))
     matched = REPUTATION_TIERS[0]
     for tier in REPUTATION_TIERS:

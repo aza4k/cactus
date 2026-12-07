@@ -469,7 +469,7 @@ class _LevelRow extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          '${S.tr(lang, 'pet_rep_needed').replaceAll('{n}', '$minRep')} · ${data['model_label']}',
+                          S.tr(lang, 'pet_rep_needed').replaceAll('{n}', '$minRep'),
                           style: TextStyle(
                             fontSize: 12.5,
                             color: pal.inkSecondary,

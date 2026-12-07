@@ -1,4 +1,10 @@
+import 'package:dio/dio.dart';
+
 import '../network/api_client.dart';
+import '../network/response_cache.dart';
+
+Options? _cacheOpts(bool cachedOnly) =>
+    cachedOnly ? Options(extra: {ResponseCache.cacheOnly: true}) : null;
 
 class HomeHubBundle {
   final Map<String, dynamic>? daily;
@@ -28,10 +34,12 @@ class ProgressionRepository {
   final CactusApiClient _api;
   const ProgressionRepository(this._api);
 
-  Future<HomeHubBundle> fetchHomeBundle(String lang) async {
+  /// [cachedOnly]: the last stored answer, for an instant first paint.
+  Future<HomeHubBundle> fetchHomeBundle(String lang, {bool cachedOnly = false}) async {
+    final opts = _cacheOpts(cachedOnly);
     final results = await Future.wait([
-      _api.dio.get('/api/v1/scenarios/daily/', queryParameters: {'lang': lang}),
-      _api.dio.get('/api/v1/scenarios/', queryParameters: {'lang': lang}),
+      _api.dio.get('/api/v1/scenarios/daily/', queryParameters: {'lang': lang}, options: opts),
+      _api.dio.get('/api/v1/scenarios/', queryParameters: {'lang': lang}, options: opts),
     ]);
 
     final rawDaily = results[0].data['daily'];
@@ -69,10 +77,11 @@ class ProgressionRepository {
     await _api.dio.post('/api/v1/progression/notifications/');
   }
 
-  Future<ProfileDossierBundle> fetchProfileBundle(String lang) async {
+  Future<ProfileDossierBundle> fetchProfileBundle(String lang, {bool cachedOnly = false}) async {
+    final opts = _cacheOpts(cachedOnly);
     final results = await Future.wait([
-      _api.dio.get('/api/v1/progression/overview/', queryParameters: {'lang': lang}),
-      _api.dio.get('/api/v1/game/history/', queryParameters: {'lang': lang}),
+      _api.dio.get('/api/v1/progression/overview/', queryParameters: {'lang': lang}, options: opts),
+      _api.dio.get('/api/v1/game/history/', queryParameters: {'lang': lang}, options: opts),
     ]);
 
     final overview = results[0].data is Map

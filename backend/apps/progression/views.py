@@ -60,7 +60,7 @@ class ProgressionOverviewView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         profile = get_or_create_profile(request.user)
         recalculate_reputation(profile, force=False)
 
@@ -94,7 +94,7 @@ class AchievementsCabinetView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         total_players = max(1, PlayerProfile.objects.count())
         earned_map = {
             ua.achievement_id: ua
@@ -139,7 +139,7 @@ class LeaderboardsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         week_ago = timezone.now() - timedelta(days=7)
         month_ago = timezone.now() - timedelta(days=30)
 
@@ -211,6 +211,25 @@ class LeaderboardsView(APIView):
             for idx, p in enumerate(hof_sorted)
         ]
 
+        # The Hall is meant to be rare (Reputation 100 or all four skills at 50), so on a young server
+        # it is empty. Show who is closest so the board never looks broken.
+        hof_ids = {p.user_id for p in hof_sorted}
+        contenders_qs = (
+            public_profiles.exclude(user_id__in=hof_ids)
+            .filter(reputation__gte=21)
+            .order_by("-reputation", "-accuracy_pct", "-elo")[:10]
+        )
+        hall_of_fame_contenders = []
+        for idx, p in enumerate(contenders_qs):
+            min_skill = min(p.awareness, p.intuition, p.speed, p.resilience)
+            hall_of_fame_contenders.append(
+                {
+                    **_row(idx + 1, p),
+                    "rep_to_go": max(0, 100 - p.reputation),
+                    "skills_min": min_skill,
+                }
+            )
+
         # Corporate Team Prestige Leaderboard (Layer 3)
         teams = []
         for org in Organization.objects.filter(is_active=True):
@@ -238,6 +257,7 @@ class LeaderboardsView(APIView):
             {
                 "weekly": weekly,
                 "monthly": monthly,
+                "hall_of_fame_contenders": hall_of_fame_contenders,
                 "all_time": all_time,
                 "hall_of_fame": hall_of_fame,
                 "teams": teams,
@@ -249,7 +269,7 @@ class CityFeedView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         me = request.user
         # City-wide: Rep 70+ case activity, boss kills and Hall of Fame inductions.
         # Achievement celebrations: only teammates from the same organization ().
@@ -300,7 +320,7 @@ class TeammateNotificationsView(APIView):
         )
 
     def get(self, request):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         profile = get_or_create_profile(request.user)
         qs = self._unread_qs(request, profile)
         items = [

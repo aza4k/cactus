@@ -18,7 +18,7 @@ from .arena_content import (
 from .models import TournamentLobby, TournamentMessage, TournamentParticipant
 
 
-def serialize_lobby(lobby: TournamentLobby, viewer_username: str = "", lang: str = "uz") -> dict:
+def serialize_lobby(lobby: TournamentLobby, viewer_username: str = "", lang: str = "ru") -> dict:
     participants = list(lobby.participants.all())
     my_part = next((p for p in participants if p.username == viewer_username), None)
     reveal_roles = lobby.status == TournamentLobby.Status.COMPLETED
@@ -94,7 +94,7 @@ class CreateLobbyView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        lang = request.data.get("language") or request.user.language or "uz"
+        lang = request.data.get("language") or request.user.language or "ru"
         case = pick_case()
         lobby = TournamentLobby.objects.create(host=request.user, title=case["code"], max_players=4)
         uname = request.user.display_name or request.user.username
@@ -115,7 +115,7 @@ class JoinLobbyView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, code: str):
-        lang = request.data.get("language") or request.user.language or "uz"
+        lang = request.data.get("language") or request.user.language or "ru"
         lobby = TournamentLobby.objects.filter(code__iexact=code.strip()).first()
         if not lobby:
             return Response({"detail": "Lobby not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -145,7 +145,7 @@ class LobbyDetailView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, code: str):
-        lang = request.query_params.get("lang") or request.user.language or "uz"
+        lang = request.query_params.get("lang") or request.user.language or "ru"
         lobby = TournamentLobby.objects.filter(code__iexact=code.strip()).first()
         if not lobby:
             return Response({"detail": "Lobby not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -157,7 +157,7 @@ class StartArenaView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, code: str):
-        lang = request.data.get("language") or request.user.language or "uz"
+        lang = request.data.get("language") or request.user.language or "ru"
         lobby = TournamentLobby.objects.filter(code__iexact=code.strip()).first()
         if not lobby:
             return Response({"detail": "Lobby not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -208,7 +208,7 @@ class ArenaActionView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, code: str):
-        lang = request.data.get("language") or request.user.language or "uz"
+        lang = request.data.get("language") or request.user.language or "ru"
         lobby = TournamentLobby.objects.filter(code__iexact=code.strip()).first()
         if not lobby:
             return Response({"detail": "Lobby not found."}, status=status.HTTP_404_NOT_FOUND)

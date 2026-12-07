@@ -8,6 +8,7 @@ Neural TTS for Cactus phone calls and vishing simulations.
 """
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -52,6 +53,16 @@ SPEAKER_VOICES = {
     "andreas": "Enceladus",
     "nilufar": "Kore",
     "inspektor": "Leda",
+    # Live call (voice simulator) callers, keyed by persona code
+    "bank_security": "Schedar",
+    "police_relative": "Alnilam",
+    "mobile_operator": "Despina",
+    "customs_parcel": "Aoede",
+    "tax_inspector": "Rasalgethi",
+    "investment_broker": "Callirrhoe",
+    "relative_new_number": "Achird",
+    # The Cactus companion
+    "cactus_pet": "Zephyr",
 }
 
 _FEMALE_FIRST_NAMES = {
@@ -60,14 +71,28 @@ _FEMALE_FIRST_NAMES = {
     "svetlana", "olga", "natalya", "elena", "anna", "maria", "irina", "tatyana",
 }
 
-_TONE = {
-    "uz": ("O'zbek tilida, telefonda shoshib, bosim bilan gapirayotgan odamdek o'qi: ",
-           "O'zbek tilida, telefonda xotirjam gapirayotgan odamdek o'qi: "),
-    "ru": ("Прочитай по-русски, как человек, который торопит собеседника по телефону: ",
-           "Прочитай по-русски спокойно, как обычный телефонный разговор: "),
-    "en": ("Read this like a person pressuring someone on a phone call: ",
-           "Read this calmly, like an ordinary phone call: "),
+# Style direction for Gemini TTS. It goes in a separate "director's notes" block, in English, and
+# the model is told to speak only the transcript: a style line glued to the text used to be read
+# aloud ("Прочитай по-русски, как человек...").
+_LANG_NAMES = {"uz": "Uzbek", "ru": "Russian", "en": "English"}
+_STYLE = {
+    True: "a tense phone caller who rushes and pressures the listener; fast pace, urgent, a little irritated",
+    False: "an ordinary, calm and friendly phone conversation; natural pace",
 }
+# Bump when the prompt format changes so recordings made with an older prompt are not reused.
+TTS_PROMPT_VERSION = "v2"
+
+
+def build_tts_prompt(text: str, *, lang: str, urgent: bool) -> str:
+    lang_name = _LANG_NAMES.get(lang, "Uzbek")
+    return (
+        "Generate speech for the TRANSCRIPT only. Never read these notes, headings or labels aloud.\n"
+        "### DIRECTOR'S NOTES\n"
+        f"Language: {lang_name}, native pronunciation.\n"
+        f"Style: {_STYLE[bool(urgent)]}.\n"
+        "### TRANSCRIPT\n"
+        f"{text}"
+    )
 
 
 def _stable_hash(value: str) -> int:
@@ -127,10 +152,16 @@ def _run_coro_sync(coro):
         raise result_box["err"]
 
 
+def tts_digest(text: str, *, lang: str, gender: str, voice: str, urgent: bool) -> str:
+    return hashlib.sha256(
+        f"{TTS_PROMPT_VERSION}:{lang}:{gender}:{voice}:{int(urgent)}:{text}".encode("utf-8")
+    ).hexdigest()[:24]
+
+
 def synthesize_call_audio(
     text: str,
     *,
-    lang: str = "uz",
+    lang: str = "ru",
     gender: str | None = None,
     urgent: bool = True,
     speaker: str | None = None,
@@ -151,9 +182,7 @@ def synthesize_call_audio(
     gemini_voice = pick_gemini_voice(speaker, gender)
     gemini_model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip()
 
-    digest = hashlib.sha256(
-        f"{lang}:{gender}:{gemini_voice}:{int(urgent)}:{clean_text}".encode("utf-8")
-    ).hexdigest()[:24]
+    digest = tts_digest(clean_text, lang=lang, gender=gender, voice=gemini_voice, urgent=urgent)
     mp3_path = cache_dir / f"{digest}.mp3"
     wav_path = cache_dir / f"{digest}.wav"
 
@@ -175,10 +204,9 @@ def synthesize_call_audio(
                 api_key=gemini_key,
                 http_options=types.HttpOptions(api_version="v1beta", timeout=25_000),
             )
-            urgent_prefix, calm_prefix = _TONE.get(lang, _TONE["uz"])
             resp = client.models.generate_content(
                 model=gemini_model,
-                contents=f"{urgent_prefix if urgent else calm_prefix}{clean_text}",
+                contents=build_tts_prompt(clean_text, lang=lang, urgent=urgent),
                 config=types.GenerateContentConfig(
                     response_modalities=["AUDIO"],
                     speech_config=types.SpeechConfig(
@@ -216,3 +244,99 @@ def synthesize_call_audio(
         pass
 
     return None
+
+
+# ── Lazy audio ────────────────────────────────────────────────────────────────────────────────
+# API responses should not wait 5-25 s for speech. `tts_audio_url` returns at once: the cached file
+# when it exists, otherwise a `/api/v1/voice/tts/<digest>/` address and a background thread that
+# starts generating the audio. The app fetches that address when it plays the line; the view waits
+# for the same job (or runs it) and serves the file.
+
+_jobs: dict[str, threading.Event] = {}
+_jobs_lock = threading.Lock()
+
+
+def _cache_dir() -> Path:
+    d = Path(settings.MEDIA_ROOT) / "tts_cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def cached_audio_file(digest: str) -> Path | None:
+    d = _cache_dir()
+    for ext in ("wav", "mp3"):
+        f = d / f"{digest}.{ext}"
+        if f.exists() and f.stat().st_size > 800:
+            return f
+    return None
+
+
+def _run_job(digest: str, params: dict) -> None:
+    try:
+        synthesize_call_audio(
+            params["text"],
+            lang=params["lang"],
+            gender=params["gender"],
+            urgent=params["urgent"],
+            speaker=params["speaker"],
+        )
+    except Exception:
+        logger.warning("Background TTS failed", exc_info=True)
+    finally:
+        with _jobs_lock:
+            ev = _jobs.pop(digest, None)
+        if ev:
+            ev.set()
+
+
+def _start_job(digest: str, params: dict) -> threading.Event:
+    with _jobs_lock:
+        ev = _jobs.get(digest)
+        if ev is not None:
+            return ev
+        ev = threading.Event()
+        _jobs[digest] = ev
+    threading.Thread(target=_run_job, args=(digest, params), daemon=True).start()
+    return ev
+
+
+def tts_audio_url(
+    text: str,
+    *,
+    lang: str = "ru",
+    gender: str | None = None,
+    urgent: bool = True,
+    speaker: str | None = None,
+) -> str | None:
+    """Audio address for a spoken line without waiting for synthesis (see the note above)."""
+    clean_text = (text or "").strip()
+    if not clean_text:
+        return None
+    if gender not in ("male", "female"):
+        gender = guess_speaker_gender(speaker)
+    voice = pick_gemini_voice(speaker, gender)
+    digest = tts_digest(clean_text, lang=lang, gender=gender, voice=voice, urgent=urgent)
+    ready = cached_audio_file(digest)
+    if ready:
+        return f"{settings.MEDIA_URL}tts_cache/{ready.name}"
+    params = {"text": clean_text, "lang": lang, "gender": gender, "urgent": bool(urgent), "speaker": speaker}
+    # Kept next to the audio so any worker process can produce the file on request.
+    (_cache_dir() / f"{digest}.json").write_text(json.dumps(params, ensure_ascii=False), encoding="utf-8")
+    _start_job(digest, params)
+    return f"/api/v1/voice/tts/{digest}/"
+
+
+def audio_for_digest(digest: str, wait_seconds: float = 45.0) -> Path | None:
+    """The audio file for a lazy address, producing it if needed. None when it cannot be made."""
+    ready = cached_audio_file(digest)
+    if ready:
+        return ready
+    meta = _cache_dir() / f"{digest}.json"
+    if not meta.exists():
+        return None
+    try:
+        params = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    _start_job(digest, params).wait(wait_seconds)
+    return cached_audio_file(digest)

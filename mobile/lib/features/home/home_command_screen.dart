@@ -40,9 +40,24 @@ class _HomeCommandScreenState extends ConsumerState<HomeCommandScreen> {
   }
 
   Future<void> _load(String lang) async {
-    setState(() => _loading = true);
+    final repo = ref.read(progressionRepositoryProvider);
+    var fresh = false;
+    setState(() => _loading = _scenarios.isEmpty);
+    if (_scenarios.isEmpty) {
+      // Draw the last known cases at once; the fresh list replaces them below.
+      repo.fetchHomeBundle(lang, cachedOnly: true).then((cached) {
+        if (!mounted || fresh) return;
+        setState(() {
+          _daily = cached.daily;
+          _scenarios = cached.scenarios;
+          _seasonalBoss = cached.seasonalBoss;
+          _loading = false;
+        });
+      }).catchError((_) {});
+    }
     try {
-      final bundle = await ref.read(progressionRepositoryProvider).fetchHomeBundle(lang);
+      final bundle = await repo.fetchHomeBundle(lang);
+      fresh = true;
       if (!mounted) return;
       setState(() {
         _daily = bundle.daily;
