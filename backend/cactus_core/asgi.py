@@ -1,0 +1,16 @@
+import os
+from django.core.asgi import get_asgi_application
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "cactus_core.settings")
+django_asgi_app = get_asgi_application()
+
+from channels.routing import ProtocolTypeRouter, URLRouter
+from apps.tournaments.middleware import JwtWebSocketMiddleware
+from apps.tournaments.routing import websocket_urlpatterns
+
+application = ProtocolTypeRouter(
+    {
+        "http": django_asgi_app,
+        "websocket": JwtWebSocketMiddleware(URLRouter(websocket_urlpatterns)),
+    }
+)

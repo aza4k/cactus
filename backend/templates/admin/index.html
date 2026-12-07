@@ -1,0 +1,66 @@
+{% extends 'admin/base.html' %}
+{% load i18n %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_('Cactus Corporate Admin') }}{% endblock %}
+
+{% block branding %}
+    {% include "unfold/helpers/site_branding.html" %}
+{% endblock %}
+
+{% block content %}
+    {% if cactus_kpis %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-bottom:24px;">
+        {% for kpi in cactus_kpis %}
+        <div style="padding:20px;border-radius:12px;border:1px solid rgba(148,163,184,0.2);background:rgba(15,23,42,0.03);">
+            <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;opacity:0.65;">{{ kpi.title }}</div>
+            <div style="font-size:28px;font-weight:800;margin:8px 0 6px 0;color:#16a34a;">{{ kpi.metric }}</div>
+            <div style="font-size:12px;opacity:0.7;">{{ kpi.footer }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if cactus_team_radar %}
+    <div style="padding:20px;border-radius:12px;border:1px solid rgba(148,163,184,0.2);margin-bottom:28px;">
+        <div style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:14px;">
+            Corporate Fleet Aggregate Stat Distribution (0 – 50 Scale)
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;">
+            <div>
+                <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;">
+                    <span>Awareness (Eye)</span><span style="color:#22c55e;">{{ cactus_team_radar.awareness }} / 50</span>
+                </div>
+                <div style="height:8px;border-radius:99px;background:rgba(148,163,184,0.2);overflow:hidden;">
+                    <div style="height:100%;background:#22c55e;width:{% widthratio cactus_team_radar.awareness 50 100 %}%;"></div>
+                </div>
+            </div>
+            <div>
+                <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;">
+                    <span>Intuition (Brain)</span><span style="color:#8b5cf6;">{{ cactus_team_radar.intuition }} / 50</span>
+                </div>
+                <div style="height:8px;border-radius:99px;background:rgba(148,163,184,0.2);overflow:hidden;">
+                    <div style="height:100%;background:#8b5cf6;width:{% widthratio cactus_team_radar.intuition 50 100 %}%;"></div>
+                </div>
+            </div>
+            <div>
+                <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;">
+                    <span>Speed (Bolt)</span><span style="color:#f59e0b;">{{ cactus_team_radar.speed }} / 50</span>
+                </div>
+                <div style="height:8px;border-radius:99px;background:rgba(148,163,184,0.2);overflow:hidden;">
+                    <div style="height:100%;background:#f59e0b;width:{% widthratio cactus_team_radar.speed 50 100 %}%;"></div>
+                </div>
+            </div>
+            <div>
+                <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:6px;">
+                    <span>Resilience (Shield)</span><span style="color:#ef4444;">{{ cactus_team_radar.resilience }} / 50</span>
+                </div>
+                <div style="height:8px;border-radius:99px;background:rgba(148,163,184,0.2);overflow:hidden;">
+                    <div style="height:100%;background:#ef4444;width:{% widthratio cactus_team_radar.resilience 50 100 %}%;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% include "unfold/helpers/dashboard_default.html" %}
+{% endblock %}

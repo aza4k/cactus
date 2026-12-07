@@ -1,0 +1,151 @@
+{% extends "public/base.html" %}
+{% block title %}Cactus — {% if lang == 'ru' %}Политика конфиденциальности{% elif lang == 'en' %}Privacy Policy{% else %}Maxfiylik siyosati{% endif %}{% endblock %}
+{% block content %}
+{% if lang == 'en' %}
+<h1>Privacy Policy</h1>
+<p class="muted">Cactus — anti-fraud training game · Last updated: 4 December 2026</p>
+<p>This policy explains what data the Cactus mobile app and its server collect, why, and how you can delete it.</p>
+
+<h2>1. Data we collect</h2>
+<ul>
+  <li><b>Account:</b> username, display name, email, password (stored only as a salted hash), app language, and optionally your organization and department via an invite code.</li>
+  <li><b>Gameplay:</b> the scenarios you play, the clues you find, your verdicts, the messages you type or pick in conversations, timings, XP, ELO, character stats, reputation, achievements and leaderboard positions.</li>
+  <li><b>Voice:</b> in the voice-call simulation, the microphone turns on only after you tap the microphone button and stops when you finish speaking. Speech is turned into text by your phone's speech-recognition service. Only the resulting <b>text</b> is sent to our server. We do not store audio recordings of your voice.</li>
+  <li><b>Technical:</b> IP address and request logs needed to run and protect the service (rate limiting, error diagnosis).</li>
+</ul>
+<p>We do not collect your location, contacts, photos or advertising ID, and the app contains no ads.</p>
+
+<h2>2. How we use it</h2>
+<ul>
+  <li>To run the game: score your cases, grow your stats and reputation, show leaderboards and achievements.</li>
+  <li>For your organization (if you joined one): team managers see aggregated training statistics for their team.</li>
+  <li>To keep the service secure and working.</li>
+</ul>
+
+<h2>3. Third-party processors</h2>
+<ul>
+  <li><b>Google Gemini</b> and, as a fallback, <b>OpenRouter</b>: the text of the training conversation is sent to these services to generate the simulated caller's replies.</li>
+  <li><b>Microsoft text-to-speech (edge-tts)</b>: the simulated caller's lines (not your data) are sent to it to produce call audio.</li>
+</ul>
+<p>We do not sell your personal data or share it for advertising.</p>
+
+<h2>4. What other players see</h2>
+<p>Your display name, organization name, level, reputation and achievements can appear on leaderboards and in the city feed. You can turn on a private profile in the app to hide yourself from public lists. Players with reputation 0–20 are not shown on public leaderboards.</p>
+
+<h2>5. Retention and deletion</h2>
+<p>Your data is kept while your account exists. You can delete your account and <b>all</b> related game data at any time:</p>
+<ul>
+  <li>in the app: <b>Profile → Settings → Delete account</b>;</li>
+  <li>on the web: <a href="/account/delete/?lang=en">account deletion page</a>;</li>
+  <li>or by email to <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</li>
+</ul>
+<p>Deletion is permanent and happens immediately. Server logs are rotated automatically.</p>
+
+<h2>6. Security</h2>
+<p>Passwords are hashed and access to the API uses signed tokens. Transport encryption (HTTPS) is being rolled out for the production server.</p>
+
+<h2>7. Children</h2>
+<p>Cactus is a corporate and adult education product and is not directed to children under 13.</p>
+
+<h2>8. Contact</h2>
+<p>Questions or requests: <a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+
+{% elif lang == 'ru' %}
+<h1>Политика конфиденциальности</h1>
+<p class="muted">Cactus — игра-тренажёр по борьбе с мошенничеством · Обновлено: 4 декабря 2026</p>
+<p>Здесь описано, какие данные собирают приложение Cactus и его сервер, зачем, и как их удалить.</p>
+
+<h2>1. Какие данные мы собираем</h2>
+<ul>
+  <li><b>Аккаунт:</b> имя пользователя, отображаемое имя, email, пароль (хранится только в виде хеша), язык, а также организация и отдел, если вы ввели код приглашения.</li>
+  <li><b>Игровые данные:</b> сыгранные сценарии, найденные улики, вердикты, сообщения, которые вы пишете или выбираете в диалогах, время, XP, ELO, характеристики, репутация, достижения и места в рейтинге.</li>
+  <li><b>Голос:</b> в симуляции звонка микрофон включается только после нажатия кнопки микрофона и выключается, когда вы закончили говорить. Речь распознаёт сервис вашего телефона, на сервер отправляется только <b>текст</b>. Аудиозаписи вашего голоса мы не храним.</li>
+  <li><b>Технические данные:</b> IP-адрес и журналы запросов, необходимые для работы и защиты сервиса.</li>
+</ul>
+<p>Мы не собираем геолокацию, контакты, фото и рекламный ID. В приложении нет рекламы.</p>
+
+<h2>2. Как мы их используем</h2>
+<ul>
+  <li>Для работы игры: оценка дел, рост навыков и репутации, рейтинги и достижения.</li>
+  <li>Для вашей организации (если вы в неё вступили): руководители видят сводную статистику обучения команды.</li>
+  <li>Для безопасности и стабильной работы сервиса.</li>
+</ul>
+
+<h2>3. Сторонние сервисы</h2>
+<ul>
+  <li><b>Google Gemini</b> и резервный <b>OpenRouter</b>: текст учебного диалога отправляется для генерации ответов собеседника.</li>
+  <li><b>Microsoft text-to-speech (edge-tts)</b>: реплики виртуального собеседника (не ваши данные) озвучиваются для звонка.</li>
+</ul>
+<p>Мы не продаём персональные данные и не передаём их для рекламы.</p>
+
+<h2>4. Что видят другие игроки</h2>
+<p>Ваше имя, организация, уровень, репутация и достижения могут отображаться в рейтингах и ленте города. В приложении можно включить приватный профиль. Игроки с репутацией 0–20 в публичных рейтингах не показываются.</p>
+
+<h2>5. Хранение и удаление</h2>
+<p>Данные хранятся, пока существует аккаунт. Удалить аккаунт и <b>все</b> игровые данные можно в любой момент:</p>
+<ul>
+  <li>в приложении: <b>Профиль → Настройки → Удалить аккаунт</b>;</li>
+  <li>на сайте: <a href="/account/delete/?lang=ru">страница удаления аккаунта</a>;</li>
+  <li>или письмом на <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</li>
+</ul>
+<p>Удаление необратимо и происходит сразу.</p>
+
+<h2>6. Безопасность</h2>
+<p>Пароли хранятся в виде хеша, доступ к API — по подписанным токенам. Шифрование соединения (HTTPS) подключается на рабочем сервере.</p>
+
+<h2>7. Дети</h2>
+<p>Cactus — продукт для корпоративного и взрослого обучения и не предназначен для детей младше 13 лет.</p>
+
+<h2>8. Контакты</h2>
+<p><a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+
+{% else %}
+<h1>Maxfiylik siyosati</h1>
+<p class="muted">Cactus — firibgarlikka qarshi o'quv o'yini · Yangilangan: 2026-yil 4-dekabr</p>
+<p>Bu yerda Cactus ilovasi va uning serveri qanday ma'lumotlarni, nima uchun to'plashi va ularni qanday o'chirish mumkinligi yozilgan.</p>
+
+<h2>1. Qanday ma'lumot to'planadi</h2>
+<ul>
+  <li><b>Akkaunt:</b> foydalanuvchi nomi, ko'rinadigan ism, email, parol (faqat xesh ko'rinishida saqlanadi), til, taklif kodi bilan qo'shilgan bo'lsangiz tashkilot va bo'lim.</li>
+  <li><b>O'yin ma'lumotlari:</b> o'ynagan ssenariylar, topilgan dalillar, hukmlar, suhbatda yozgan yoki tanlagan xabarlaringiz, vaqt, XP, ELO, qobiliyatlar, obro', yutuqlar va reytingdagi o'rningiz.</li>
+  <li><b>Ovoz:</b> qo'ng'iroq simulyatsiyasida mikrofon faqat mikrofon tugmasini bosganingizdan keyin yoqiladi va gapirib bo'lgach o'chadi. Nutqni telefoningizning o'z xizmati matnga aylantiradi, serverga faqat <b>matn</b> yuboriladi. Ovozingiz yozuvlari saqlanmaydi.</li>
+  <li><b>Texnik:</b> xizmatni ishlatish va himoyalash uchun IP manzil va so'rovlar jurnali.</li>
+</ul>
+<p>Joylashuv, kontaktlar, rasmlar va reklama ID to'planmaydi. Ilovada reklama yo'q.</p>
+
+<h2>2. Ma'lumotlar nima uchun ishlatiladi</h2>
+<ul>
+  <li>O'yin ishlashi uchun: ishlarni baholash, qobiliyat va obro' o'sishi, reyting va yutuqlar.</li>
+  <li>Tashkilotingiz uchun (agar qo'shilgan bo'lsangiz): rahbarlar jamoaning umumiy o'quv statistikasini ko'radi.</li>
+  <li>Xizmat xavfsizligi va barqaror ishlashi uchun.</li>
+</ul>
+
+<h2>3. Uchinchi tomon xizmatlari</h2>
+<ul>
+  <li><b>Google Gemini</b> va zaxira <b>OpenRouter</b>: suhbatdoshning javoblarini yaratish uchun o'quv suhbati matni yuboriladi.</li>
+  <li><b>Microsoft text-to-speech (edge-tts)</b>: virtual suhbatdoshning gaplari (sizning ma'lumotingiz emas) qo'ng'iroq ovoziga aylantiriladi.</li>
+</ul>
+<p>Shaxsiy ma'lumotlaringiz sotilmaydi va reklama uchun berilmaydi.</p>
+
+<h2>4. Boshqa o'yinchilar nimani ko'radi</h2>
+<p>Ismingiz, tashkilotingiz, darajangiz, obro'yingiz va yutuqlaringiz reyting va shahar lentasida ko'rinishi mumkin. Ilovada yopiq profilni yoqsangiz, ommaviy ro'yxatlardan yashirinasiz. Obro'si 0–20 bo'lgan o'yinchilar ommaviy reytingda ko'rsatilmaydi.</p>
+
+<h2>5. Saqlash va o'chirish</h2>
+<p>Ma'lumotlar akkaunt mavjud ekan saqlanadi. Akkauntingizni va <b>barcha</b> o'yin ma'lumotlarini istalgan payt o'chirishingiz mumkin:</p>
+<ul>
+  <li>ilovada: <b>Profil → Sozlamalar → Akkauntni o'chirish</b>;</li>
+  <li>saytda: <a href="/account/delete/?lang=uz">akkauntni o'chirish sahifasi</a>;</li>
+  <li>yoki <a href="mailto:{{ support_email }}">{{ support_email }}</a> manziliga xat yozib.</li>
+</ul>
+<p>O'chirish qaytarib bo'lmaydi va darhol amalga oshadi.</p>
+
+<h2>6. Xavfsizlik</h2>
+<p>Parollar xesh ko'rinishida saqlanadi, API'ga kirish imzolangan tokenlar orqali. Ishchi serverda shifrlangan ulanish (HTTPS) yoqilmoqda.</p>
+
+<h2>7. Bolalar</h2>
+<p>Cactus korporativ va kattalar ta'limi uchun mo'ljallangan, 13 yoshgacha bo'lgan bolalarga qaratilmagan.</p>
+
+<h2>8. Aloqa</h2>
+<p><a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+{% endif %}
+{% endblock %}

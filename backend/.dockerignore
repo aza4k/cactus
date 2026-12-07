@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+.env
+.env.*
+!.env.example
+db.sqlite3
+media/
+staticfiles/
+*.log
+.pytest_cache
+.coverage
+docker-compose*.yml
+README.md

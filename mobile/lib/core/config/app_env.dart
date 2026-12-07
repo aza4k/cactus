@@ -1,0 +1,27 @@
+/// Compile-time API endpoint configuration.
+/// Pass `--dart-define=API_BASE_URL=https://api.your-domain.com` for release builds,
+/// or `--dart-define=API_BASE_URL=http://10.0.2.2:8000` when testing on the Android emulator.
+class AppEnv {
+  static const String appName = 'Cactus';
+  static const String appVersion = '1.0.0';
+
+  static const String defaultBaseUrl = 'http://127.0.0.1:8000';
+
+  static const String _definedBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: '',
+  );
+
+  static String get initialBaseUrl {
+    if (_definedBaseUrl.isNotEmpty) {
+      return _definedBaseUrl.replaceAll(RegExp(r'/+$'), '');
+    }
+    return defaultBaseUrl;
+  }
+
+  /// Local fallback hosts checked only during debug runs.
+  static const List<String> localDevFallbackHosts = [
+    'http://127.0.0.1:8000',
+    'http://10.0.2.2:8000',
+  ];
+}

@@ -1,0 +1,38 @@
+{% extends "public/base.html" %}
+{% block title %}Cactus — {% if lang == 'ru' %}Удаление аккаунта{% elif lang == 'en' %}Delete account{% else %}Akkauntni o'chirish{% endif %}{% endblock %}
+{% block content %}
+{% if lang == 'en' %}
+  <h1>Delete your Cactus account</h1>
+  <p class="muted">This permanently deletes your account and all game data: sessions, stats, reputation, achievements and leaderboard entries. It cannot be undone.</p>
+{% elif lang == 'ru' %}
+  <h1>Удаление аккаунта Cactus</h1>
+  <p class="muted">Аккаунт и все игровые данные (сессии, навыки, репутация, достижения, места в рейтинге) будут удалены навсегда. Это действие нельзя отменить.</p>
+{% else %}
+  <h1>Cactus akkauntini o'chirish</h1>
+  <p class="muted">Akkaunt va barcha o'yin ma'lumotlari (sessiyalar, qobiliyatlar, obro', yutuqlar, reytingdagi o'rin) butunlay o'chiriladi. Buni qaytarib bo'lmaydi.</p>
+{% endif %}
+
+{% if state == "deleted" %}
+  <p class="ok">{% if lang == 'ru' %}Аккаунт удалён.{% elif lang == 'en' %}Your account has been deleted.{% else %}Akkaunt o'chirildi.{% endif %}</p>
+{% else %}
+  {% if state == "invalid" %}
+    <p class="err">{% if lang == 'ru' %}Неверный логин или пароль.{% elif lang == 'en' %}Wrong login or password.{% else %}Login yoki parol noto'g'ri.{% endif %}</p>
+  {% elif state == "throttled" %}
+    <p class="err">{% if lang == 'ru' %}Слишком много попыток. Попробуйте через 10 минут.{% elif lang == 'en' %}Too many attempts. Try again in 10 minutes.{% else %}Juda ko'p urinish. 10 daqiqadan keyin qayta urinib ko'ring.{% endif %}</p>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="lang" value="{{ lang }}">
+    <label for="identifier">{% if lang == 'ru' %}Email или имя пользователя{% elif lang == 'en' %}Email or username{% else %}Email yoki foydalanuvchi nomi{% endif %}</label>
+    <input id="identifier" name="identifier" autocomplete="username" required>
+    <label for="password">{% if lang == 'ru' %}Пароль{% elif lang == 'en' %}Password{% else %}Parol{% endif %}</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">{% if lang == 'ru' %}Удалить аккаунт навсегда{% elif lang == 'en' %}Delete account permanently{% else %}Akkauntni butunlay o'chirish{% endif %}</button>
+  </form>
+  <p class="muted" style="margin-top:16px">
+    {% if lang == 'ru' %}Гостевой аккаунт без пароля удаляется в приложении: Профиль → Настройки → Удалить аккаунт. Помощь:{% elif lang == 'en' %}Guest accounts (no password) are deleted in the app: Profile → Settings → Delete account. Help:{% else %}Parolsiz mehmon akkaunti ilovada o'chiriladi: Profil → Sozlamalar → Akkauntni o'chirish. Yordam:{% endif %}
+    <a href="mailto:{{ support_email }}">{{ support_email }}</a>
+  </p>
+{% endif %}
+<p class="muted"><a href="/privacy/?lang={{ lang }}">{% if lang == 'ru' %}Политика конфиденциальности{% elif lang == 'en' %}Privacy policy{% else %}Maxfiylik siyosati{% endif %}</a></p>
+{% endblock %}

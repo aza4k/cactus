@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Cactus{% endblock %}</title>
+  <style>
+    :root { --bg:#f7f9f6; --card:#fff; --ink:#1d241f; --muted:#525e56; --line:#d8e0d5; --accent:#3e6b00; --danger:#c62828; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#13171c; --card:#1b2128; --ink:#fff; --muted:#b0bac5; --line:#313b47; --accent:#a4f519; --danger:#ff6b6b; }
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+    main { max-width:760px; margin:0 auto; padding:24px 16px 48px; }
+    header { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+    .brand { font-weight:800; font-size:20px; color:var(--accent); }
+    nav a { margin-left:10px; color:var(--muted); text-decoration:none; font-weight:600; }
+    nav a.on { color:var(--accent); }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; }
+    h1 { font-size:24px; margin:0 0 6px; }
+    h2 { font-size:17px; margin:22px 0 6px; }
+    p, li { color:var(--ink); }
+    .muted { color:var(--muted); font-size:14px; }
+    label { display:block; font-weight:600; margin:14px 0 6px; }
+    input { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--ink); font-size:16px; }
+    button { margin-top:18px; width:100%; padding:13px; border:0; border-radius:12px; background:var(--danger); color:#fff; font-weight:800; font-size:16px; cursor:pointer; }
+    .ok { color:var(--accent); font-weight:700; }
+    .err { color:var(--danger); font-weight:700; }
+    a { color:var(--accent); }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <span class="brand">🌵 Cactus</span>
+    <nav>
+      <a href="?lang=uz" class="{% if lang == 'uz' %}on{% endif %}">UZ</a>
+      <a href="?lang=ru" class="{% if lang == 'ru' %}on{% endif %}">RU</a>
+      <a href="?lang=en" class="{% if lang == 'en' %}on{% endif %}">EN</a>
+    </nav>
+  </header>
+  <div class="card">{% block content %}{% endblock %}</div>
+</main>
+</body>
+</html>
