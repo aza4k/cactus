@@ -489,6 +489,8 @@ class CactusCompanionState {
   final Set<String> claimedChests;
   final int interactionsCount;
   final Map<String, int> stars; // best 1..3 star rating per scenario id
+  /// When the next heart comes back; null while hearts are full.
+  final DateTime? nextHeartAt;
 
   const CactusCompanionState({
     this.hearts = 5,
@@ -498,6 +500,7 @@ class CactusCompanionState {
     this.claimedChests = const {},
     this.interactionsCount = 0,
     this.stars = const {},
+    this.nextHeartAt,
   });
 
   CactusCompanionState copyWith({
@@ -507,6 +510,7 @@ class CactusCompanionState {
     Set<String>? claimedChests,
     int? interactionsCount,
     Map<String, int>? stars,
+    DateTime? Function()? nextHeartAt,
   }) {
     return CactusCompanionState(
       hearts: hearts ?? this.hearts,
@@ -516,6 +520,7 @@ class CactusCompanionState {
       claimedChests: claimedChests ?? this.claimedChests,
       interactionsCount: interactionsCount ?? this.interactionsCount,
       stars: stars ?? this.stars,
+      nextHeartAt: nextHeartAt != null ? nextHeartAt() : this.nextHeartAt,
     );
   }
 }
@@ -523,6 +528,43 @@ class CactusCompanionState {
 class CactusCompanionNotifier extends StateNotifier<CactusCompanionState> {
   CactusCompanionNotifier() : super(const CactusCompanionState()) {
     _load();
+  }
+
+  /// A lost heart comes back after this long, one at a time, up to the maximum.
+  static const heartRegen = Duration(hours: 4);
+  Timer? _regenTimer;
+
+  @override
+  void dispose() {
+    _regenTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Gives back the hearts that came back since [CactusCompanionState.nextHeartAt]
+  /// and arms a timer for the next one while the app is open.
+  void _applyRegen() {
+    _regenTimer?.cancel();
+    var hearts = state.hearts;
+    var next = state.nextHeartAt;
+    if (hearts >= state.maxHearts) {
+      next = null;
+    } else {
+      final now = DateTime.now();
+      next ??= now.add(heartRegen);
+      while (hearts < state.maxHearts && !next!.isAfter(now)) {
+        hearts++;
+        next = next.add(heartRegen);
+      }
+      if (hearts >= state.maxHearts) next = null;
+    }
+    if (hearts != state.hearts || next != state.nextHeartAt) {
+      state = state.copyWith(hearts: hearts, nextHeartAt: () => next);
+      _persist();
+    }
+    if (next != null) {
+      final wait = next.difference(DateTime.now());
+      _regenTimer = Timer(wait.isNegative ? Duration.zero : wait, _applyRegen);
+    }
   }
 
   Future<void> _load() async {
@@ -542,6 +584,7 @@ class CactusCompanionNotifier extends StateNotifier<CactusCompanionState> {
       final v = int.tryParse(entry.substring(idx + 1));
       if (v != null) stars[entry.substring(0, idx)] = v.clamp(1, 3);
     }
+    final regenMs = prefs.getInt('cactus_hearts_next_at');
     state = CactusCompanionState(
       hearts: hearts,
       petEnergy: energy,
@@ -549,7 +592,9 @@ class CactusCompanionNotifier extends StateNotifier<CactusCompanionState> {
       claimedChests: chests,
       interactionsCount: taps,
       stars: stars,
+      nextHeartAt: regenMs == null ? null : DateTime.fromMillisecondsSinceEpoch(regenMs),
     );
+    _applyRegen();
   }
 
   Future<void> recordStars(String scenarioId, int stars) async {
@@ -571,17 +616,30 @@ class CactusCompanionNotifier extends StateNotifier<CactusCompanionState> {
       'cactus_stars',
       state.stars.entries.map((e) => '${e.key}:${e.value}').toList(),
     );
+    final next = state.nextHeartAt;
+    if (next == null) {
+      await prefs.remove('cactus_hearts_next_at');
+    } else {
+      await prefs.setInt('cactus_hearts_next_at', next.millisecondsSinceEpoch);
+    }
   }
 
   Future<void> loseHeart() async {
-    final next = (state.hearts - 1).clamp(0, state.maxHearts);
-    state = state.copyWith(hearts: next);
+    _applyRegen();
+    final hearts = (state.hearts - 1).clamp(0, state.maxHearts);
+    // The clock starts with the first lost heart; later losses wait their turn behind it.
+    state = state.copyWith(
+      hearts: hearts,
+      nextHeartAt: () => state.nextHeartAt ?? DateTime.now().add(heartRegen),
+    );
     await _persist();
+    _applyRegen();
   }
 
   Future<void> refillHearts([int count = 5]) async {
-    final next = (state.hearts + count).clamp(0, state.maxHearts);
-    state = state.copyWith(hearts: next);
+    final hearts = (state.hearts + count).clamp(0, state.maxHearts);
+    state = state.copyWith(hearts: hearts);
+    _applyRegen();
     await _persist();
   }
 
@@ -605,7 +663,9 @@ class CactusCompanionNotifier extends StateNotifier<CactusCompanionState> {
       claimedChests: updated,
       hearts: state.maxHearts,
       petEnergy: 100,
+      nextHeartAt: () => null,
     );
+    _regenTimer?.cancel();
     await _persist();
   }
 }
