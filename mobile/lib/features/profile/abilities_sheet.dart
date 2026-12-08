@@ -69,11 +69,6 @@ Future<void> showAbilitiesSheet(
                 S.tr(lang, 'abil_title'),
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
-              const SizedBox(height: 6),
-              Text(
-                S.tr(lang, 'abil_intro'),
-                style: TextStyle(fontSize: 13.5, height: 1.4, color: pal.inkSecondary),
-              ),
               const SizedBox(height: 16),
               for (final stat in order) ...[
                 _StatSection(
@@ -89,11 +84,6 @@ Future<void> showAbilitiesSheet(
                 Text(
                   S.tr(lang, 'synergies'),
                   style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  S.tr(lang, 'abil_syn_intro'),
-                  style: TextStyle(fontSize: 13, height: 1.4, color: pal.inkSecondary),
                 ),
                 const SizedBox(height: 10),
                 for (final syn in synergies)

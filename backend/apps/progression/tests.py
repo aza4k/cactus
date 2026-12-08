@@ -448,22 +448,19 @@ class GddGameRulesTests(TestCase):
         return client, user, profile
 
     # 1. Content gates
-    def test_expert_scenarios_need_reputation_50(self):
+    def test_regular_cases_are_open_and_only_the_boss_is_gated(self):
         from apps.scenarios.models import ScenarioTemplate
 
         expert = ScenarioTemplate.objects.get(slug="u5-legit-escrow-audit")
-        self.assertEqual(expert.required_reputation, 50)
-        expert.min_reputation_required = 0  # even a data mistake cannot bypass the GDD gate
-        self.assertEqual(expert.required_reputation, 50)
+        expert.min_reputation_required = 50  # a stale value from an old seed does not lock it
+        self.assertEqual(expert.required_reputation, 0)
+        boss = ScenarioTemplate.objects.filter(is_boss_scenario=True).first()
+        self.assertGreaterEqual(boss.required_reputation, 80)
 
-        client, _, _ = self._guest(reputation=30)
+        client, _, _ = self._guest(reputation=5)
+        cards = client.get("/api/v1/scenarios/").data["scenarios"]
+        self.assertFalse(any(c["locked_by_reputation"] for c in cards if not c["is_boss_scenario"]))
         res = client.post("/api/v1/game/start/", {"template_id": str(expert.id)}, format="json")
-        self.assertEqual(res.status_code, 403)
-        card = next(s for s in client.get("/api/v1/scenarios/").data["scenarios"] if s["slug"] == expert.slug)
-        self.assertTrue(card["locked_by_reputation"])
-
-        client50, _, _ = self._guest(reputation=55)
-        res = client50.post("/api/v1/game/start/", {"template_id": str(expert.id)}, format="json")
         self.assertEqual(res.status_code, 201)
 
     # 2. Iron Mind

@@ -471,7 +471,7 @@ class _ShareableTrophyCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      ach['story'].toString(),
+                      ach['trigger'].toString(),
                       style: const TextStyle(
                         color: CactusColors.darkInkSecondary,
                         fontSize: 12.5,
@@ -645,15 +645,6 @@ class _TrophyUnlockOverlayState extends ConsumerState<TrophyUnlockOverlay> {
                             color: Colors.white,
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          (loc['story'] ?? '').toString(),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: CactusColors.darkInkSecondary,
-                            fontSize: 13,
                           ),
                         ),
                         if ((loc['trigger'] ?? '').toString().isNotEmpty) ...[

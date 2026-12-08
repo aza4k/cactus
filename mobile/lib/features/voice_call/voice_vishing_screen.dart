@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import '../../core/audio/haptics.dart';
 import '../../core/l10n/strings.dart';
 import '../../core/state/app_providers.dart';
 import '../../core/theme/cactus_theme.dart';
@@ -59,6 +60,7 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
   bool _listening = false;
   int _seconds = 0;
   Timer? _timer;
+  Timer? _ringTimer;
   Map<String, dynamic>? _outcome;
 
   @override
@@ -68,6 +70,15 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
       if (mounted) setState(() => _aiSpeaking = s == PlayerState.playing);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _prepareCall());
+    // The phone buzzes while it rings, like a real incoming call.
+    Haptics.fire(ref, Haptic.ring);
+    _ringTimer = Timer.periodic(const Duration(milliseconds: 1600), (_) {
+      if (_phase == 0) {
+        Haptics.fire(ref, Haptic.ring);
+      } else {
+        _ringTimer?.cancel();
+      }
+    });
   }
 
   /// Starts the call on the server while the phone rings, so the incoming screen shows
@@ -102,6 +113,7 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _ringTimer?.cancel();
     _player.dispose();
     _fallbackTts.stop();
     _speech.stop();
@@ -281,6 +293,7 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
         if (unlocked.isNotEmpty) {
           ref.read(unlockedTrophyQueueProvider.notifier).enqueueAll(unlocked);
         }
+        Haptics.fire(ref, d['breached'] == true ? Haptic.error : Haptic.success);
         if (mounted) {
           setState(() {
             _outcome = d;
@@ -327,6 +340,7 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
       builder: (_) => _DecisionSheet(lang: lang, options: _flagOptions),
     );
     if (picked != null && mounted) {
+      Haptics.fire(ref, Haptic.hangUp);
       await _safeStopAudio();
       _sendTurn('expose_scam', reasons: picked);
     }

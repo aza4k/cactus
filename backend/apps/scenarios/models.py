@@ -47,16 +47,14 @@ class ScenarioTemplate(models.Model):
         Season, on_delete=models.SET_NULL, null=True, blank=True, related_name="boss_templates"
     )
 
-    # content gates: Reputation 50+ unlocks Expert, 80+ unlocks the seasonal boss.
-    DIFFICULTY_REPUTATION_GATES = {"expert": 50, "boss": 80}
+    # Only the seasonal boss is gated (Reputation 80+); regular cases are all open.
+    BOSS_REPUTATION_GATE = 80
 
     @property
     def required_reputation(self) -> int:
-        """Effective gate: the stored minimum, but never below the GDD gate for the difficulty."""
-        return max(
-            self.min_reputation_required,
-            self.DIFFICULTY_REPUTATION_GATES.get(self.difficulty, 0),
-        )
+        if self.is_boss_scenario or self.difficulty == "boss":
+            return max(self.min_reputation_required, self.BOSS_REPUTATION_GATE)
+        return 0
 
     def boss_available_on(self, day) -> bool:
         """Seasonal bosses are playable only while their season is running."""

@@ -2,6 +2,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/app_providers.dart';
+import 'haptics.dart';
 
 /// Short UI / game sound effects (Kenney CC0 packs, see assets/sounds/sfx/LICENSE.txt).
 /// Played only when the "Sound effects" preference is on.
@@ -34,6 +35,18 @@ class SoundFx {
     Sfx.achievementMythic: 'sounds/sfx/achievement_mythic.wav',
   };
 
+  // Every sound event also vibrates (tap feedback already comes from the buttons).
+  static const Map<Sfx, Haptic> _haptics = {
+    Sfx.clue: Haptic.clue,
+    Sfx.correct: Haptic.success,
+    Sfx.wrong: Haptic.error,
+    Sfx.chest: Haptic.reward,
+    Sfx.achievement: Haptic.reward,
+    Sfx.achievementEpic: Haptic.reward,
+    Sfx.achievementLegendary: Haptic.reward,
+    Sfx.achievementMythic: Haptic.reward,
+  };
+
   // A small round-robin pool so quick successive sounds don't cut each other off.
   static final List<AudioPlayer> _pool = List.generate(3, (_) => AudioPlayer());
   static int _next = 0;
@@ -53,6 +66,8 @@ class SoundFx {
 
   /// Plays [sfx] if sound effects are enabled. Never throws.
   static Future<void> play(WidgetRef ref, Sfx sfx, {double volume = 0.8}) async {
+    final haptic = _haptics[sfx];
+    if (haptic != null) Haptics.fire(ref, haptic);
     if (!ref.read(preferencesProvider).soundEnabled) return;
     final player = _pool[_next];
     _next = (_next + 1) % _pool.length;
