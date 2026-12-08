@@ -1,11 +1,12 @@
-"""Records every line of the phone-call tasks for the app.
+"""Records the opening line of every phone-call task for the app.
 
     python manage.py record_call_lines ../mobile/assets/voice/tasks
 
-Writes `<digest>.mp3` for each caller line (Gemini Flash TTS, the voice the server would use)
-and lists the digests in apps/voice_sim/bundled_call_lines.json, so the server stops
-synthesizing those lines. Run it again after changing a call script; unchanged lines are kept.
-Needs GEMINI_API_KEY and the lameenc package.
+Only the opening is spoken: the caller's replies come from the AI and are shown as text.
+Writes `<digest>.mp3` for each opening (Gemini Flash TTS, the voice the server would use)
+and lists the digests in apps/voice_sim/bundled_call_lines.json, so the server does not
+synthesize them. Run it again after changing an opening; unchanged lines are kept and
+recordings of lines no longer spoken are removed. Needs GEMINI_API_KEY and lameenc.
 """
 import json
 import time
@@ -13,7 +14,6 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.gameplay.views import FRAUDSTER_GIVE_UP_TEXT
 from apps.scenarios.curriculum_data import PROGRESSIVE_CURRICULUM
 from apps.voice_sim import tts_service
 from apps.voice_sim.tts_service import _encode_mp3, gemini_speech, line_digest, spoken_text
@@ -22,30 +22,24 @@ LANGS = ("uz", "ru", "en")
 
 
 def call_lines() -> list[tuple[str, dict]]:
-    """(digest, synthesis params) of every line a caller can say in a phone-call task."""
+    """(digest, synthesis params) of the opening line of each phone-call task, per language."""
     lines = {}
     for case in PROGRESSIVE_CURRICULUM:
         if case["channel"] != "phone_call":
             continue
-        real = case["is_real_character"]
         for lang in LANGS:
             stages = case["translations"][lang].get("stages", [])
-            texts = [stages[0]["incoming"]] if stages else []
-            texts += [st["reply_real"] if real else st["reply_fake"] for st in stages]
-            if not real:
-                texts.append(FRAUDSTER_GIVE_UP_TEXT[lang])
-            for text in texts:
-                text = spoken_text(text)
-                if text:
-                    digest, params = line_digest(
-                        text, lang=lang, urgent=not real, speaker=case["counterparty_name"]
-                    )
-                    lines[digest] = params
+            text = spoken_text(stages[0]["incoming"]) if stages else ""
+            if text:
+                digest, params = line_digest(
+                    text, lang=lang, urgent=not case["is_real_character"], speaker=case["counterparty_name"]
+                )
+                lines[digest] = params
     return sorted(lines.items())
 
 
 class Command(BaseCommand):
-    help = "Pre-records the phone-call task lines as MP3 files for the app."
+    help = "Pre-records the opening line of each phone-call task as an MP3 for the app."
 
     def add_arguments(self, parser):
         parser.add_argument("out_dir")

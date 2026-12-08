@@ -105,25 +105,6 @@ def _weakest_stat_directive(profile: PlayerProfile) -> str:
     return f"High-reputation detective (Rep {profile.reputation}). {directives[weakest]}"
 
 
-def scripted_call_turn(*, template, stage_index: int, lang: str) -> dict | None:
-    """The caller's next line in a phone-call task. Calls follow a fixed script (no AI), so
-    the answer is instant and the app has a recording of every line. None once the caller
-    has said the last line."""
-    loc = template.translations.get(lang) or template.translations.get("en", {})
-    stages = loc.get("stages", [])
-    if stage_index >= len(stages):
-        return None
-    st = stages[stage_index]
-    reply = st.get("reply_real") if template.is_real_character else st.get("reply_fake")
-    nxt = stages[stage_index + 1] if stage_index + 1 < len(stages) else {}
-    return {
-        "reply": reply or "",
-        "choices": list(nxt.get("choices", [])),
-        "pressure_spike": bool(st.get("pressure_spike")),
-        "revealed_clue_id": "" if template.is_real_character else str(st.get("reveals_clue_id") or ""),
-    }
-
-
 def generate_counterparty_turn(
     *,
     template,

@@ -92,7 +92,7 @@ class BundledVoiceAssetsTests(SimpleTestCase):
 
 
 class PhoneTaskScriptTests(APITestCase):
-    """Phone-call tasks follow a fixed script, so every caller line has a recording in the app."""
+    """Phone-call tasks: the opening line plays from a recording in the app, the replies are AI text."""
 
     @classmethod
     def setUpTestData(cls):
@@ -107,28 +107,23 @@ class PhoneTaskScriptTests(APITestCase):
         self.client.force_authenticate(self.user)
         self.template = ScenarioTemplate.objects.get(slug="u2-call-sms-code")
 
-    def test_script_runs_to_the_end_without_ai_and_then_the_line_is_closed(self):
-        from apps.scenarios.call_scripts import CALL_STAGES
-
-        script = CALL_STAGES["u2-call-sms-code"]["en"]
+    def test_replies_come_from_the_ai_and_only_the_opening_is_spoken(self):
         start = self.client.post(
             "/api/v1/game/start/", {"template_id": str(self.template.id), "language": "en"}, format="json"
         )
         sid = start.data["session"]["session_id"]
-        self.assertEqual(start.data["session"]["current_choices"], script[0][1])
-        with mock.patch("apps.gameplay.views.generate_counterparty_turn") as ai:
-            for i, row in enumerate(script):
-                reply = row[2] if i == 0 else row[1]
-                res = self.client.post(
-                    f"/api/v1/game/{sid}/action/", {"input_text": "No.", "language": "en"}, format="json"
-                )
-                self.assertEqual(res.data["session"]["turns"][-1]["counterparty_reply"], reply)
-            ai.assert_not_called()
-        self.assertEqual(res.data["session"]["current_choices"], [])
-        ended = self.client.post(f"/api/v1/game/{sid}/action/", {"input_text": "Hello?", "language": "en"}, format="json")
-        self.assertTrue(ended.data["extra"]["call_ended"])
+        opening_audio = start.data["session"]["latest_audio_url"]
+        ai_line = {"reply": "Just read me the code!", "choices": [], "pressure_spike": True, "revealed_clue_id": ""}
+        with mock.patch("apps.gameplay.views.generate_counterparty_turn", return_value=ai_line) as ai:
+            res = self.client.post(
+                f"/api/v1/game/{sid}/action/", {"input_text": "Who are you?", "language": "en"}, format="json"
+            )
+        ai.assert_called_once()
+        self.assertEqual(res.data["session"]["turns"][-1]["counterparty_reply"], "Just read me the code!")
+        # The reply gets no voice of its own: the address still points at the opening.
+        self.assertEqual(res.data["session"]["latest_audio_url"], opening_audio)
 
-    def test_every_caller_line_is_recorded_for_the_app(self):
+    def test_every_opening_is_recorded_for_the_app(self):
         from apps.voice_sim.management.commands.record_call_lines import call_lines
 
         tasks_dir = VOICE_ASSETS / "tasks"

@@ -20,7 +20,7 @@ from apps.progression.models import CityActivity, StatContributionLog
 from apps.scenarios.models import DailyChallenge, DailyCompletion, ScenarioTemplate
 from apps.scenarios.counterparty_i18n import counterparty_for
 from apps.voice_sim.tts_service import spoken_text, tts_audio_url
-from .ai_orchestrator import generate_counterparty_turn, scripted_call_turn
+from .ai_orchestrator import generate_counterparty_turn
 from .models import GameSession, SessionTurn
 
 ALL_TACTIC_OPTIONS = [
@@ -202,8 +202,6 @@ def _serialize_session_state(session: GameSession, profile, lang: str = "ru") ->
 
     stages = loc.get("stages", [])
     curr_stage = stages[min(session.stage_index, len(stages) - 1)] if stages else {}
-    if template.channel == ScenarioTemplate.Channel.PHONE_CALL and session.stage_index >= len(stages):
-        curr_stage = {}  # the scripted call is over: nothing left to say
 
     turns_serialized = [
         {
@@ -235,12 +233,10 @@ def _serialize_session_state(session: GameSession, profile, lang: str = "ru") ->
 
     latest_audio_url = None
     if template.channel == "phone_call" and turns_serialized and session.status == "active":
+        # Only the caller's opening line is spoken (the app ships its recording); the replies
+        # to the player's questions come from the AI and are shown as text.
         last_spoken = next(
-            (
-                spoken_text(t["counterparty_reply"])
-                for t in reversed(turns_serialized)
-                if t["action_type"] not in ("tool", "ended")
-            ),
+            (spoken_text(t["counterparty_reply"]) for t in turns_serialized if t["action_type"] == "system"),
             None,
         )
         if last_spoken:
@@ -604,25 +600,6 @@ class SessionActionView(APIView):
             }
             session.counterparty_gave_up = True
             extra_payload["counterparty_gave_up"] = True
-        elif template.channel == ScenarioTemplate.Channel.PHONE_CALL:
-            ai_out = scripted_call_turn(template=template, stage_index=session.stage_index, lang=lang)
-            if ai_out is None:
-                # The caller already said the last line of the script: the call is over.
-                SessionTurn.objects.create(
-                    session=session,
-                    turn_number=session.turns.count() + 1,
-                    action_type="ended",
-                    player_input=player_text,
-                    counterparty_reply=LINE_CLOSED_TEXT.get(lang, LINE_CLOSED_TEXT["en"]),
-                    pressure_spike=False,
-                )
-                session.save()
-                return Response(
-                    {
-                        "session": _serialize_session_state(session, profile, lang=lang),
-                        "extra": {"call_ended": True, "next_choices": []},
-                    }
-                )
         else:
             # Each turn is one exchange: the player's line, then the counterparty's reply.
             history = []

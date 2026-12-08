@@ -1,12 +1,10 @@
-"""Fixed scripts of the phone-call tasks.
+"""Scripts of the phone-call tasks.
 
-Phone calls do not use the AI: every caller line is known in advance, so the app ships a
-recording of each one (`manage.py record_call_lines`) and plays it the moment the line arrives.
-
-Stage i: `reply_fake` / `reply_real` answers the player's i-th message, `choices` are the
-player's suggested lines before that message. The first stage also holds the opening line
-(`incoming`). The last reply ends the call. Text in parentheses is a stage direction: it is
-shown but not spoken.
+The opening line (`incoming` of the first stage) is spoken: the app ships its recording
+(`manage.py record_call_lines`) and plays it as soon as the task opens. The caller's replies
+come from the Flash model and are shown as text; the stage replies below are the fallback
+when the AI is unavailable, and `choices` are the player's suggested lines at each step.
+Text in parentheses is a stage direction: it is shown but not spoken.
 """
 
 
