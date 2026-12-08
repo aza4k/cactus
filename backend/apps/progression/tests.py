@@ -698,7 +698,9 @@ class ArenaVarietyTests(TestCase):
         reply = arena_content.cross_examine_reply(
             target_name="Sardor", is_fraudster=True, other_name="Nilufar", lang="ru"
         )
-        self.assertIn("Nilufar", reply)
+        self.assertNotIn("{other}", reply)
+        ru_lines = {e["ru"].format(other="Nilufar") for e in arena_content.FRAUDSTER_REPLIES}
+        self.assertIn(reply, ru_lines)
 
     def test_system_lines_follow_language(self):
         from apps.tournaments.arena_content import system_line
@@ -733,3 +735,53 @@ class ProfileAvatarTests(TestCase):
         res = APIClient().post("/api/v1/auth/guest/", {"language": "uz"}, format="json")
         self.assertEqual(res.status_code, 201)
         self.assertRegex(res.data["user"]["avatar_seed"], r"^avatar-\d{2}$")
+
+
+class AchievementProgressTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_cactus")
+
+    def test_cabinet_reports_own_progress(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+
+        from apps.progression.engine import get_or_create_profile
+
+        user = get_user_model().objects.create_user(username="trophy_hunter", password="x-Test-123")
+        profile = get_or_create_profile(user)
+        profile.best_streak = 3
+        profile.urgency_wins_count = 50
+        profile.save()
+        client = APIClient()
+        client.force_authenticate(user)
+        items = {a["code"]: a for a in client.get("/api/v1/progression/achievements/").data["achievements"]}
+        self.assertEqual((items["seven_days_standing"]["progress_current"], items["seven_days_standing"]["progress_target"]), (3, 7))
+        self.assertEqual(items["pressure_cooker"]["progress_current"], 20)
+
+    def test_share_is_real_and_zero_when_nobody_has_it(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+
+        from apps.progression.engine import get_or_create_profile
+        from apps.progression.models import Achievement, UserAchievement
+
+        User = get_user_model()
+        players = []
+        for i in range(4):
+            u = User.objects.create_user(username=f"player_{i}", password="x-Test-123")
+            p = get_or_create_profile(u)
+            p.total_games = 3
+            p.save()
+            players.append(u)
+        client = APIClient()
+        client.force_authenticate(players[0])
+        items = client.get("/api/v1/progression/achievements/").data["achievements"]
+        for a in items:
+            self.assertEqual((a["global_pct"], a["earners_count"]), (0.0, 0), a["code"])
+
+        ach = Achievement.objects.first()
+        UserAchievement.objects.create(user=players[1], achievement=ach)
+        items = {a["code"]: a for a in client.get("/api/v1/progression/achievements/").data["achievements"]}
+        self.assertEqual(items[ach.code]["earners_count"], 1)
+        self.assertEqual(items[ach.code]["global_pct"], 25.0)

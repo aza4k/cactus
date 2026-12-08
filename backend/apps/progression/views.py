@@ -1,5 +1,5 @@
 from datetime import timedelta
-from django.db.models import Avg, Count, Q, Sum
+from django.db.models import Avg, Count, Q
 from django.utils import timezone
 from rest_framework import permissions, status
 from rest_framework.response import Response
@@ -9,6 +9,7 @@ from apps.accounts.models import Organization
 from apps.accounts.serializers import serialize_full_user
 from .constants import CALIBRATION_QUESTIONS
 from .engine import (
+    achievement_progress,
     get_or_create_profile,
     get_reputation_tier,
     get_synergies,
@@ -95,21 +96,27 @@ class AchievementsCabinetView(APIView):
 
     def get(self, request):
         lang = request.query_params.get("lang") or request.user.language or "ru"
-        total_players = max(1, PlayerProfile.objects.count())
+        # Real share among people who have actually played (no seeded "baseline" numbers).
+        total_players = max(1, PlayerProfile.objects.filter(total_games__gt=0).count())
         earned_map = {
             ua.achievement_id: ua
             for ua in UserAchievement.objects.filter(user=request.user).select_related("achievement")
         }
 
+        progress = achievement_progress(get_or_create_profile(request.user))
+        earners = dict(
+            UserAchievement.objects.values("achievement_id")
+            .annotate(n=Count("id"))
+            .values_list("achievement_id", "n")
+        )
         items = []
         for ach in Achievement.objects.all():
             ua = earned_map.get(ach.id)
-            earners_count = UserAchievement.objects.filter(achievement=ach).count()
-            global_pct = (
-                ach.baseline_pct
-                if total_players < 25
-                else round((earners_count / total_players) * 100, 1)
-            )
+            earners_count = earners.get(ach.id, 0)
+            prog = progress.get(ach.code, {"current": 0, "target": 1})
+            if ua is not None:
+                prog = {"current": prog["target"], "target": prog["target"]}
+            global_pct = min(100.0, round(earners_count * 100 / total_players, 1)) if earners_count else 0.0
             loc = ach.translations.get(lang) or ach.translations.get("en", {})
             items.append(
                 {
@@ -117,7 +124,10 @@ class AchievementsCabinetView(APIView):
                     "short_tag": ach.short_tag,
                     "rarity": ach.rarity,
                     "global_pct": global_pct,
+                    "earners_count": earners_count,
                     "unlocked": ua is not None,
+                    "progress_current": prog["current"],
+                    "progress_target": prog["target"],
                     "earned_at": ua.earned_at.isoformat() if ua else None,
                     "story_context": ua.story_context if ua else {},
                     "name": loc.get("name", ach.code),

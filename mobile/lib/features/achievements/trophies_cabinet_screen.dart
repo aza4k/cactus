@@ -119,7 +119,7 @@ class _TrophiesCabinetScreenState
                           await SharePlus.instance.share(
                             ShareParams(
                               text:
-                                  'Cactus: ${ach['name']} (${ach['global_pct']}%)',
+                                  'Cactus: ${ach['name']}',
                               files: [
                                 XFile.fromData(
                                   pngBytes,
@@ -135,7 +135,7 @@ class _TrophiesCabinetScreenState
                     } catch (_) {}
                     await SharePlus.instance.share(
                       ShareParams(
-                        text: 'Cactus: ${ach['name']} (${ach['global_pct']}%)',
+                        text: 'Cactus: ${ach['name']}',
                       ),
                     );
                   },
@@ -246,7 +246,7 @@ class _TrophiesCabinetScreenState
             child: CactusCard(
               borderColor: unlocked ? rColor.withValues(alpha: 0.55) : null,
               padding: const EdgeInsets.all(16),
-              onTap: () => _openShareSheet(ach),
+              onTap: unlocked ? () => _openShareSheet(ach) : null,
               child: Opacity(
                 opacity: unlocked ? 1.0 : 0.62,
                 child: Column(
@@ -323,28 +323,51 @@ class _TrophiesCabinetScreenState
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(99),
-                            child: LinearProgressIndicator(
-                              minHeight: 5,
-                              value: ((ach['global_pct'] as num).toDouble() /
-                                      100.0)
-                                  .clamp(0.03, 1.0),
-                              backgroundColor: pal.surface2,
-                              valueColor: AlwaysStoppedAnimation(rColor),
-                            ),
+                    // The player's own progress toward this trophy (older servers: global rate).
+                    Builder(builder: (_) {
+                      final target = (ach['progress_target'] as num?)?.toInt();
+                      final current = (ach['progress_current'] as num?)?.toInt() ?? 0;
+                      final globalPct = (ach['global_pct'] as num?)?.toDouble() ?? 0;
+                      final value = target != null && target > 0
+                          ? (unlocked ? 1.0 : current / target)
+                          : globalPct / 100.0;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(99),
+                                  child: LinearProgressIndicator(
+                                    minHeight: 6,
+                                    value: value.clamp(0.02, 1.0),
+                                    backgroundColor: pal.surface2,
+                                    valueColor: AlwaysStoppedAnimation(rColor),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                target != null
+                                    ? (unlocked
+                                        ? S.tr(lang, 'ach_done')
+                                        : '$current / $target')
+                                    : _ownersLine(ach, lang),
+                                style: CactusTheme.mono(size: 11, color: rColor),
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          '${ach['global_pct']}% ${S.tr(lang, 'global_rate')}',
-                          style: CactusTheme.mono(size: 10.5, color: rColor),
-                        ),
-                      ],
-                    ),
+                          if (target != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              _ownersLine(ach, lang),
+                              style: CactusTheme.mono(size: 10, color: pal.inkSecondary),
+                            ),
+                          ],
+                        ],
+                      );
+                    }),
                     if (ach['code'] == 'unbreakable' && unlocked) ...[
                       const SizedBox(height: 10),
                       Wrap(
@@ -468,7 +491,7 @@ class _ShareableTrophyCard extends StatelessWidget {
                 style: CactusTheme.mono(size: 11.5, color: Colors.white70),
               ),
               Text(
-                '${ach['global_pct']}% ${S.tr(lang, 'global_rate')}',
+                _ownersLine(ach, lang),
                 style: CactusTheme.mono(
                   size: 11.5,
                   weight: FontWeight.w800,
@@ -513,8 +536,8 @@ class _TrophyUnlockOverlayState extends ConsumerState<TrophyUnlockOverlay> {
     final isCinematic = rarity == 'legendary' || rarity == 'mythic';
     final loc = Map<String, dynamic>.from(
       ((item['translations'] as Map?)?[lang] as Map?) ??
-          ((item['translations'] as Map?)?['uz'] as Map?) ??
           ((item['translations'] as Map?)?['en'] as Map?) ??
+          ((item['translations'] as Map?)?['uz'] as Map?) ??
           {},
     );
     final globalPct = (item['global_pct'] as num?)?.toDouble();
@@ -648,8 +671,7 @@ class _TrophyUnlockOverlayState extends ConsumerState<TrophyUnlockOverlay> {
                         if (globalPct != null) ...[
                           const SizedBox(height: 10),
                           Text(
-                            S.tr(lang, 'trophy_global_pct')
-                                .replaceAll('{pct}', globalPct.toStringAsFixed(1)),
+                            _ownersLine(Map<String, dynamic>.from(item), lang),
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: rColor,
@@ -726,4 +748,14 @@ class _CitySkylinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+
+/// "12.5% of players have it" from real counts, or "nobody has it yet".
+String _ownersLine(Map<String, dynamic> ach, String lang) {
+  final pct = (ach['global_pct'] as num?)?.toDouble() ?? 0;
+  final owners = (ach['earners_count'] as num?)?.toInt();
+  if ((owners ?? 1) == 0 || pct <= 0) return S.tr(lang, 'ach_nobody_yet');
+  final shown = pct >= 10 ? pct.toStringAsFixed(0) : pct.toStringAsFixed(1);
+  return S.tr(lang, 'ach_pct_players').replaceAll('{pct}', shown);
 }

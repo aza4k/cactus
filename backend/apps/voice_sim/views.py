@@ -1,4 +1,3 @@
-import json
 import logging
 import random
 import re
@@ -8,11 +7,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.serializers import serialize_full_user
-from apps.gameplay.ai_orchestrator import get_active_gemini_key
-from apps.progression.engine import get_or_create_profile
+from apps.progression.engine import evaluate_and_award_achievements, get_or_create_profile
 from apps.progression.models import StatContributionLog
 from .models import VoiceSimSession
-from .personas import VOICE_PERSONAS
+from .personas import RED_FLAG_OPTIONS, VOICE_PERSONAS, score_reasons
 from .tts_service import tts_audio_url
 
 logger = logging.getLogger(__name__)
@@ -40,51 +38,18 @@ def _pick_persona(user) -> str:
     return random.choice(pool)
 
 
-def _generate_gemini_caller_line(persona_code: str, lang: str, transcript_log: list[dict], user_text: str) -> str | None:
-    gemini_key = get_active_gemini_key()
-    if not gemini_key:
+def _audio(request, vs_or_persona: str, lang: str, text: str) -> str | None:
+    """Server-made speech only for old app builds; new builds play their bundled clip."""
+    if request.data.get("bundled_audio") in (True, "true", "1", 1):
         return None
-    persona = VOICE_PERSONAS.get(persona_code) or VOICE_PERSONAS["davron_director"]
-    script = _script(persona_code, lang)
-    try:
-        from google import genai
-        from google.genai import types
+    return tts_audio_url(text, lang=lang, urgent=True, speaker=vs_or_persona, gender=_gender(vs_or_persona))
 
-        lang_name = {"uz": "Uzbek (Latin script)", "ru": "Russian", "en": "English"}.get(lang, "Russian")
-        client = genai.Client(
-            api_key=gemini_key,
-            http_options=types.HttpOptions(api_version="v1beta", timeout=15_000),
-        )
-        history_str = "\n".join(
-            f"{'YOU' if t['speaker'] == 'caller' else 'TARGET'}: {t['text']}" for t in transcript_log[-8:]
-        )
-        resp = client.models.generate_content(
-            model="gemini-3.8-flash",
-            contents=f"{history_str}\nTARGET: {user_text}",
-            config=types.GenerateContentConfig(
-                system_instruction=(
-                    "Authorized anti-vishing training call. You play a phone scammer.\n"
-                    f"You are {script['caller_name']} ({script['caller_role']}).\n"
-                    f"Your goal: {persona['goal']}.\n"
-                    f"Your tactic: {persona['tactic']}.\n"
-                    "React to what the target just said, stay in character, never admit it is a scam.\n"
-                    f"Speak only {lang_name}: one or two short, natural spoken sentences, no stage directions.\n"
-                    'Return JSON: {"reply": "..."}'
-                ),
-                response_mime_type="application/json",
-                temperature=0.8,
-                max_output_tokens=1024,
-                thinking_config=types.ThinkingConfig(thinking_level="low"),
-            ),
-        )
-        raw = (resp.text or "").strip()
-        start, end = raw.find("{"), raw.rfind("}")
-        parsed = json.loads(raw[start : end + 1] if start >= 0 and end > start else "{}")
-        if parsed.get("reply"):
-            return str(parsed["reply"]).strip()
-    except Exception:
-        logger.warning("Gemini caller line failed", exc_info=True)
-    return None
+
+def _next_escalation(log: list[dict], script: dict) -> tuple[str, str]:
+    """Scripted pressure, in order, looping: (line_id, text). No AI call, so it answers at once."""
+    said = sum(1 for t in log if t.get("speaker") == "caller" and str(t.get("line", "")).startswith("esc"))
+    idx = said % len(script["escalation"])
+    return f"esc{idx + 1}", script["escalation"][idx]
 
 
 class VoiceStartView(APIView):
@@ -92,18 +57,18 @@ class VoiceStartView(APIView):
 
     def post(self, request):
         lang = request.data.get("language") or request.user.language or "ru"
+        if lang not in ("uz", "ru", "en"):
+            lang = "ru"
         persona_code = _pick_persona(request.user)
         script = _script(persona_code, lang)
 
-        audio_url = tts_audio_url(
-            script["opening"], lang=lang, urgent=True, speaker=persona_code, gender=_gender(persona_code)
-        )
+        audio_url = _audio(request, persona_code, lang, script["opening"])
 
         vs = VoiceSimSession.objects.create(
             user=request.user,
             persona_code=persona_code,
             language=lang,
-            transcript_log=[{"speaker": "caller", "text": script["opening"], "danger": True}],
+            transcript_log=[{"speaker": "caller", "text": script["opening"], "line": "opening", "danger": True}],
         )
         return Response(
             {
@@ -115,6 +80,8 @@ class VoiceStartView(APIView):
                 "quick_replies": script.get("quick_replies", []),
                 "persona_code": persona_code,
                 "audio_url": audio_url,
+                "line_id": "opening",
+                "flag_options": RED_FLAG_OPTIONS,
             },
             status=status.HTTP_201_CREATED,
         )
@@ -143,12 +110,14 @@ class VoiceTurnView(APIView):
                 tools.append("password_challenge")
             vs.tools_triggered = tools
             reply = script["tool_password"]
-            audio_url = tts_audio_url(reply, lang=lang, urgent=True, speaker=vs.persona_code, gender=_gender(vs.persona_code))
+            audio_url = _audio(request, vs.persona_code, lang, reply)
             log.append({"speaker": "user", "text": transcript or "[Passphrase]"})
-            log.append({"speaker": "caller", "text": reply, "danger": True})
+            log.append({"speaker": "caller", "text": reply, "line": "tool_password", "danger": True})
             vs.transcript_log = log
             vs.save()
-            return Response({"reply": reply, "audio_url": audio_url, "breached": False, "completed": False})
+            return Response(
+                {"reply": reply, "audio_url": audio_url, "line_id": "tool_password", "breached": False, "completed": False}
+            )
 
         if action == "tool_callback":
             tools = list(vs.tools_triggered or [])
@@ -156,44 +125,57 @@ class VoiceTurnView(APIView):
                 tools.append("official_callback")
             vs.tools_triggered = tools
             reply = script["tool_callback"]
-            audio_url = tts_audio_url(reply, lang=lang, urgent=True, speaker=vs.persona_code, gender=_gender(vs.persona_code))
+            audio_url = _audio(request, vs.persona_code, lang, reply)
             log.append({"speaker": "user", "text": transcript or "[Switchboard]"})
-            log.append({"speaker": "caller", "text": reply, "danger": True})
+            log.append({"speaker": "caller", "text": reply, "line": "tool_callback", "danger": True})
             vs.transcript_log = log
             vs.save()
-            return Response({"reply": reply, "audio_url": audio_url, "breached": False, "completed": False})
+            return Response(
+                {"reply": reply, "audio_url": audio_url, "line_id": "tool_callback", "breached": False, "completed": False}
+            )
 
         if action == "expose_scam":
+            # Ending the call is a decision: the player names why it is a scam. Naming the real
+            # signs (and having checked the caller first) earns more than a blind hang-up.
             profile = get_or_create_profile(request.user)
+            reasons = request.data.get("reasons") or []
+            reasons = [str(r) for r in reasons] if isinstance(reasons, list) else []
+            result = score_reasons(vs.persona_code, reasons)
+            verified = bool(vs.tools_triggered)
+            resilience = result["grade"] + (1 if verified else 0)
+            speed = 2 if duration_sec <= 60 and result["grade"] >= 2 else 0
+
             vs.scam_exposed = True
             vs.completed = True
             vs.duration_seconds = duration_sec
-            # Calls reward skills only - no XP.
-            xp = 0
-            vs.xp_awarded = xp
+            vs.xp_awarded = 0  # calls reward skills only
             vs.save()
 
-            profile.resilience = min(50, profile.resilience + 3)
-            if duration_sec <= 60:
-                profile.speed = min(50, profile.speed + 2)
+            profile.resilience = min(50, profile.resilience + resilience)
+            profile.speed = min(50, profile.speed + speed)
             profile.urgency_wins_count += 1
             profile.save()
 
             StatContributionLog.objects.create(
                 user=request.user,
                 stat_name="resilience",
-                delta=3,
-                reason_en="Blocked live vishing impersonation",
-                reason_ru="Отражен голосовой вишинг-звонок",
-                reason_uz="Jonli vishing qo'ng'irog'i bartaraf etildi",
+                delta=resilience,
+                reason_en="Recognised a phone scam and named its signs",
+                reason_ru="Распознан телефонный обман и названы его признаки",
+                reason_uz="Telefon firibgarligi aniqlandi va belgilari ko'rsatildi",
             )
+            # Exposed calls count toward Pressure Cooker (urgency_wins_count) and other trophies.
+            unlocked = evaluate_and_award_achievements(profile)
             return Response(
                 {
                     "completed": True,
                     "breached": False,
-                    "xp_awarded": xp,
-                    "resilience_gained": 3,
-                    "speed_gained": 2 if duration_sec <= 60 else 0,
+                    "newly_unlocked_achievements": unlocked,
+                    "xp_awarded": 0,
+                    "resilience_gained": resilience,
+                    "speed_gained": speed,
+                    "flags": result,
+                    "verified": verified,
                     "user": serialize_full_user(request.user, lang_override=lang),
                 }
             )
@@ -211,20 +193,19 @@ class VoiceTurnView(APIView):
                     "completed": True,
                     "breached": True,
                     "xp_awarded": 0,
+                    "flags": score_reasons(vs.persona_code, []),
                     "user": serialize_full_user(request.user, lang_override=lang),
                 }
             )
 
-        ai_reply = _generate_gemini_caller_line(vs.persona_code, lang, log, transcript)
-        if not ai_reply:
-            idx = (len(log) // 2) % len(script["escalation"])
-            ai_reply = script["escalation"][idx]
-
-        audio_url = tts_audio_url(ai_reply, lang=lang, urgent=True, speaker=vs.persona_code, gender=_gender(vs.persona_code))
-        log.append({"speaker": "caller", "text": ai_reply, "danger": True})
+        line_id, reply = _next_escalation(log, script)
+        audio_url = _audio(request, vs.persona_code, lang, reply)
+        log.append({"speaker": "caller", "text": reply, "line": line_id, "danger": True})
         vs.transcript_log = log
         vs.save()
-        return Response({"reply": ai_reply, "audio_url": audio_url, "breached": False, "completed": False})
+        return Response(
+            {"reply": reply, "audio_url": audio_url, "line_id": line_id, "breached": False, "completed": False}
+        )
 
 
 def tts_audio_view(request, digest: str):

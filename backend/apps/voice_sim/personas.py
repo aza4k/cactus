@@ -386,3 +386,67 @@ VOICE_PERSONAS = {
         },
     },
 }
+
+
+def line_ids(persona_code: str, lang: str) -> list[str]:
+    """Every scripted line of a caller: opening, esc1..escN, tool_password, tool_callback.
+    The app ships one pre-recorded clip per id (assets/voice/<persona>_<lang>_<id>.mp3)."""
+    script = VOICE_PERSONAS[persona_code][lang]
+    return (
+        ["opening"]
+        + [f"esc{i + 1}" for i in range(len(script["escalation"]))]
+        + ["tool_password", "tool_callback"]
+    )
+
+
+def line_text(persona_code: str, lang: str, line_id: str) -> str:
+    script = VOICE_PERSONAS[persona_code][lang]
+    if line_id.startswith("esc"):
+        return script["escalation"][int(line_id[3:]) - 1]
+    return script[line_id]
+
+
+# Signs the player can name when ending a call ("why is this a scam?"). "polite" is a decoy:
+# a calm, friendly voice proves nothing either way.
+RED_FLAG_OPTIONS = [
+    "urgency",
+    "asks_secret",
+    "authority",
+    "threat",
+    "payment",
+    "unknown_number",
+    "easy_money",
+    "polite",
+]
+
+# The signs each caller really shows.
+RED_FLAGS = {
+    "davron_director": ["urgency", "asks_secret", "authority", "threat"],
+    "bank_security": ["urgency", "asks_secret", "authority", "threat"],
+    "police_relative": ["urgency", "authority", "threat", "payment"],
+    "mobile_operator": ["urgency", "asks_secret", "authority"],
+    "customs_parcel": ["urgency", "payment", "asks_secret"],
+    "tax_inspector": ["urgency", "authority", "threat", "payment"],
+    "investment_broker": ["urgency", "easy_money", "payment"],
+    "relative_new_number": ["urgency", "unknown_number", "payment"],
+}
+
+
+def score_reasons(persona_code: str, reasons: list[str]) -> dict:
+    """Which of the player's reasons were right, which real signs they missed, which were wrong."""
+    true = set(RED_FLAGS.get(persona_code, []))
+    chosen = {r for r in reasons if r in RED_FLAG_OPTIONS}
+    correct, wrong, missed = chosen & true, chosen - true, true - chosen
+    if true and len(correct) >= len(true) - 1 and not wrong:
+        grade = 3
+    elif len(correct) >= 2 and len(wrong) <= 1:
+        grade = 2
+    else:
+        grade = 1
+    order = RED_FLAG_OPTIONS.index
+    return {
+        "correct": sorted(correct, key=order),
+        "missed": sorted(missed, key=order),
+        "wrong": sorted(wrong, key=order),
+        "grade": grade,
+    }
