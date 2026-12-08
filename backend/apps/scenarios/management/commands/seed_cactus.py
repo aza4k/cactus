@@ -1018,13 +1018,13 @@ SCENARIOS_SEED = [
             },
         },
     },
-    # 7. EXPERT SCENARIO (REPUTATION 50+ GATE!)
+    # 7. EXPERT SCENARIO
     {
         "slug": "expert-bec-iban-hijack",
         "channel": "phishing",
         "difficulty": "expert",
         "scenario_elo": 1480,
-        "min_reputation_required": 50,
+        "min_reputation_required": 0,
         "is_real_character": False,
         "counterparty_name": "Andreas Weber (Global Vendor CFO)",
         "counterparty_role": "a.weber@siemens-logistik-billing.de",

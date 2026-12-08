@@ -402,41 +402,7 @@ class _TournamentsArenaScreenState
                   height: 1.4,
                 ),
               ),
-              const SizedBox(height: 12),
-              for (final (i, key) in const [
-                (1, 'mafia_step_1'),
-                (2, 'mafia_step_2'),
-                (3, 'mafia_step_3'),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 22,
-                        height: 22,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: pal.accentSubtle,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Text(
-                          '$i',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: pal.accentInk),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          S.tr(lang, key),
-                          style: TextStyle(fontSize: 13, color: pal.inkPrimary, height: 1.35),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 14),
               CactusButton(
                 label: S.tr(lang, 'quick_mafia'),
                 icon: LucideIcons.play,

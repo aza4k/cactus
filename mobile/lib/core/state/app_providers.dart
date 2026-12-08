@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/strings.dart';
 import '../network/api_client.dart';
 import '../network/response_cache.dart';
+import '../notifications/reminders.dart';
 import '../repositories/companion_repository.dart';
 import '../repositories/game_repository.dart';
 import '../repositories/progression_repository.dart';
@@ -318,11 +320,15 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final pending = await _googleExchange(idToken, lang);
       return pending;
     } on GoogleSignInException catch (e) {
+      // Android reports a rejected sign-in ("[16] Account reauth failed": wrong SHA-1, app not
+      // published for this account) as "canceled" too, so only a real user cancel stays silent.
+      final desc = e.description ?? '';
+      final userClosed = e.code == GoogleSignInExceptionCode.canceled &&
+          desc.toLowerCase().contains('cancel') &&
+          !desc.contains('[16]');
       state = state.copyWith(
         busy: false,
-        error: e.code == GoogleSignInExceptionCode.canceled
-            ? null
-            : S.tr(lang, 'google_failed'),
+        error: userClosed ? null : '${S.tr(lang, 'google_failed')}${desc.isEmpty ? '' : '\n$desc'}',
       );
       return null;
     } catch (e) {
@@ -400,6 +406,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> logout() async {
     await _api.clearTokens();
+    unawaited(Reminders.clear());
     if (_googleReady) {
       try {
         await GoogleSignIn.instance.signOut();

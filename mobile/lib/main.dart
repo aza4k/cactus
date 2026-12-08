@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/notifications/reminders.dart';
 import 'core/state/app_providers.dart';
 import 'core/theme/cactus_theme.dart';
 import 'core/widgets/cactus_widgets.dart';
@@ -37,6 +38,9 @@ class CactusEnterpriseApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
     final auth = ref.watch(authProvider);
+    final lang = ref.watch(localeProvider);
+    // Reminders follow the app language; reopening the app moves them to tomorrow.
+    if (auth.isLoggedIn) Reminders.sync(lang);
 
     return MaterialApp(
       title: 'Cactus',

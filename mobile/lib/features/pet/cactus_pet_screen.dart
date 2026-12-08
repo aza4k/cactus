@@ -146,6 +146,32 @@ class _CactusPetScreenState extends ConsumerState<CactusPetScreen> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
+              if (level > 0)
+                Tooltip(
+                  triggerMode: TooltipTriggerMode.tap,
+                  showDuration: const Duration(seconds: 6),
+                  margin: const EdgeInsets.symmetric(horizontal: 24),
+                  padding: const EdgeInsets.all(12),
+                  textStyle: TextStyle(fontSize: 13, height: 1.35, color: pal.inkPrimary),
+                  decoration: BoxDecoration(
+                    color: pal.surface2,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: pal.border),
+                  ),
+                  message: [
+                    S.tr(lang, 'pet_energy_explain')
+                        .replaceAll('{cost}', '$chatCost')
+                        .replaceAll('{gain}', '$caseRecharge'),
+                    if (nextRep != null)
+                      S.tr(lang, 'pet_next_level')
+                          .replaceAll('{lvl}', '${level + 1}')
+                          .replaceAll('{n}', '${(nextRep - rep).clamp(0, 100)}'),
+                  ].join('\n'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(LucideIcons.circleHelp, size: 20, color: pal.inkMuted),
+                  ),
+                ),
               const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(
@@ -229,18 +255,12 @@ class _CactusPetScreenState extends ConsumerState<CactusPetScreen> {
               ],
             ),
           ),
-          if (level > 0) ...[
+          if (tired) ...[
             const SizedBox(height: 8),
             Text(
-              S.tr(lang, tired ? 'pet_energy_tired' : 'pet_energy_explain')
-                  .replaceAll('{cost}', '$chatCost')
-                  .replaceAll('{gain}', '$caseRecharge'),
+              S.tr(lang, 'pet_energy_tired').replaceAll('{gain}', '$caseRecharge'),
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 1.35,
-                color: tired ? CactusColors.danger : pal.inkSecondary,
-              ),
+              style: const TextStyle(fontSize: 12.5, color: CactusColors.danger),
             ),
           ],
           const SizedBox(height: 14),
@@ -271,17 +291,6 @@ class _CactusPetScreenState extends ConsumerState<CactusPetScreen> {
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              nextRep == null
-                  ? S.tr(lang, 'pet_max_level')
-                  : S
-                        .tr(lang, 'pet_next_level')
-                        .replaceAll('{lvl}', '${level + 1}')
-                        .replaceAll('{n}', '${(nextRep - rep).clamp(0, 100)}'),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: pal.inkSecondary),
             ),
           ],
 
