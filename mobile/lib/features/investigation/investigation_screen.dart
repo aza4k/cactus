@@ -3,6 +3,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../core/audio/bundled_voice.dart';
 import '../../core/audio/sound_fx.dart';
 import '../../core/l10n/strings.dart';
 import '../../core/state/app_providers.dart';
@@ -76,6 +77,7 @@ class _InvestigationScreenState extends ConsumerState<InvestigationScreen> {
     _audioPlayer.onPlayerStateChanged.listen((s) {
       if (mounted) setState(() => _playingAudio = s == PlayerState.playing);
     });
+    BundledVoice.warmUp();
     _startNewSession();
   }
 
@@ -204,6 +206,12 @@ class _InvestigationScreenState extends ConsumerState<InvestigationScreen> {
         try {
           await _audioPlayer.stop();
         } catch (_) {}
+      }
+      // Phone-call lines ship with the app: play the recording at once, no download.
+      final asset = await BundledVoice.assetFor(relUrl);
+      if (asset != null) {
+        await _audioPlayer.play(AssetSource(asset));
+        return;
       }
       final api = ref.read(apiClientProvider);
       final fullUrl =

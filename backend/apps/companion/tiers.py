@@ -1,9 +1,11 @@
 """
 Cactus companion AI levels. The pet gets smarter as the player's Reputation grows:
-each level unlocks more abilities, and a bigger daily message budget. All levels use one fast model.
-Models can be overridden per level with PET_MODEL_L1..PET_MODEL_L4.
+each level unlocks more abilities, and a bigger daily message budget. All levels use one fast Flash
+model. PET_MODEL_L1..PET_MODEL_L4 can name another Flash model per level; Pro models are ignored.
 """
 import os
+
+from apps.gameplay.ai_orchestrator import FAST_MODEL, fast_model
 
 ABILITY_CHAT = "chat"  # talk about scams and digital safety
 ABILITY_CHECK = "check"  # paste a suspicious message and get a verdict
@@ -16,28 +18,28 @@ LEVELS = [
     {
         "level": 1,
         "min_rep": 21,
-        "model": "gemini-3.8-flash",
+        "model": FAST_MODEL,
         "daily_limit": 15,
         "abilities": [ABILITY_CHAT],
     },
     {
         "level": 2,
         "min_rep": 41,
-        "model": "gemini-3.8-flash",
+        "model": FAST_MODEL,
         "daily_limit": 40,
         "abilities": [ABILITY_CHAT, ABILITY_CHECK],
     },
     {
         "level": 3,
         "min_rep": 71,
-        "model": "gemini-3.8-flash",
+        "model": FAST_MODEL,
         "daily_limit": 80,
         "abilities": [ABILITY_CHAT, ABILITY_CHECK, ABILITY_IMAGE, ABILITY_COACH],
     },
     {
         "level": 4,
         "min_rep": 91,
-        "model": "gemini-3.8-flash",
+        "model": FAST_MODEL,
         "daily_limit": 150,
         "abilities": [ABILITY_CHAT, ABILITY_CHECK, ABILITY_IMAGE, ABILITY_COACH, ABILITY_VOICE],
     },
@@ -52,7 +54,7 @@ def level_for(reputation: int, hall_of_fame: bool = False) -> dict:
         for lvl in LEVELS:
             if reputation >= lvl["min_rep"]:
                 current = lvl
-    model = os.getenv(f"PET_MODEL_L{current['level']}", current["model"]) if current["level"] else ""
+    model = fast_model(f"PET_MODEL_L{current['level']}", current["model"]) if current["level"] else ""
     return {**current, "model": model}
 
 

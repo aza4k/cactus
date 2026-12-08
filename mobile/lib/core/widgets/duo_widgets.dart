@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../state/app_providers.dart';
+import '../audio/haptics.dart';
 import '../theme/cactus_theme.dart';
 
 /// Tactile 3D Button with real bottom-lip compression physics.
@@ -81,9 +81,7 @@ class _DuoButtonState extends ConsumerState<DuoButton> {
       onTap: disabled
           ? null
           : () {
-              if (ref.read(preferencesProvider).hapticsEnabled) {
-                HapticFeedback.selectionClick();
-              }
+              Haptics.fire(ref, Haptic.tap);
               widget.onPressed!();
             },
       child: AnimatedScale(

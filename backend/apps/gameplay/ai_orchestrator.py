@@ -43,6 +43,49 @@ def get_active_gemini_key() -> str:
     return "" if key.startswith("demo_") else key
 
 
+_clients: dict = {}
+
+
+def gemini_client(key: str, timeout_ms: int):
+    """One client per key and timeout, kept for the life of the process. A new client for
+    every request opened a fresh TLS connection to Google each time (~0.2-0.5 s)."""
+    from google import genai
+    from google.genai import types
+
+    client = _clients.get((key, timeout_ms))
+    if client is None:
+        client = genai.Client(
+            api_key=key, http_options=types.HttpOptions(api_version="v1beta", timeout=timeout_ms)
+        )
+        _clients[(key, timeout_ms)] = client
+    return client
+
+
+# Every text answer uses a Flash model. Measured 2026-12-08 on a case-dialogue turn:
+# gemini-3.5-flash-lite with minimal thinking answers in ~1 s, gemini-3.8-flash with low
+# thinking in 7-10 s. Pro models are slower still, so an env override naming one is ignored.
+FAST_MODEL = "gemini-3.5-flash-lite"
+
+
+def fast_model(env_name: str | None = None, default: str = FAST_MODEL) -> str:
+    name = (os.getenv(env_name, "") if env_name else "").strip() or default
+    if "flash" not in name or "pro" in name or "tts" in name:
+        return FAST_MODEL
+    return name
+
+
+def fast_thinking(model: str):
+    """The least thinking the model accepts: chat turns need speed, not long reasoning."""
+    from google.genai import types
+
+    if model.startswith("gemini-2."):
+        return types.ThinkingConfig(thinking_budget=0)
+    if "lite" in model or model.startswith("gemini-3.5"):
+        return types.ThinkingConfig(thinking_level="minimal")
+    # Newer full Flash models (3.6+) reject "minimal".
+    return types.ThinkingConfig(thinking_level="low")
+
+
 def _weakest_stat_directive(profile: PlayerProfile) -> str:
     stats = {
         "awareness": profile.awareness,
@@ -60,6 +103,25 @@ def _weakest_stat_directive(profile: PlayerProfile) -> str:
         "resilience": "Target has lower Resilience: invoke CFO / Central Bank authority and personal liability pressure.",
     }
     return f"High-reputation detective (Rep {profile.reputation}). {directives[weakest]}"
+
+
+def scripted_call_turn(*, template, stage_index: int, lang: str) -> dict | None:
+    """The caller's next line in a phone-call task. Calls follow a fixed script (no AI), so
+    the answer is instant and the app has a recording of every line. None once the caller
+    has said the last line."""
+    loc = template.translations.get(lang) or template.translations.get("en", {})
+    stages = loc.get("stages", [])
+    if stage_index >= len(stages):
+        return None
+    st = stages[stage_index]
+    reply = st.get("reply_real") if template.is_real_character else st.get("reply_fake")
+    nxt = stages[stage_index + 1] if stage_index + 1 < len(stages) else {}
+    return {
+        "reply": reply or "",
+        "choices": list(nxt.get("choices", [])),
+        "pressure_spike": bool(st.get("pressure_spike")),
+        "revealed_clue_id": "" if template.is_real_character else str(st.get("reveals_clue_id") or ""),
+    }
 
 
 def generate_counterparty_turn(
@@ -103,31 +165,29 @@ def generate_counterparty_turn(
     )
     valid_clue_ids = {c["id"] for c in clues}
 
-    # 1. Primary engine: Gemini Flash (fast; minimal thinking keeps a chat turn around 1-3 s)
+    # 1. Primary engine: Gemini Flash-Lite (about 1 s a turn)
     gemini_key = get_active_gemini_key()
     if gemini_key:
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(
-                api_key=gemini_key,
-                http_options=types.HttpOptions(api_version="v1beta", timeout=20_000),
-            )
+            # Short timeout: the phone waits for this turn, and the scripted reply below is the fallback.
+            client = gemini_client(gemini_key, 12_000)
             convo_lines = [
                 f"{'DETECTIVE' if m['role'] == 'user' else 'YOU'}: {m['content']}"
                 for m in conversation_history[-10:]
             ]
             convo_lines.append(f"DETECTIVE: {player_input}")
+            model = fast_model("CASE_DIALOGUE_MODEL")
             resp = client.models.generate_content(
-                model=os.getenv("CASE_DIALOGUE_MODEL", "gemini-3.8-flash"),
+                model=model,
                 contents="\n".join(convo_lines),
                 config=types.GenerateContentConfig(
                     system_instruction=sys_prompt,
                     response_mime_type="application/json",
                     temperature=0.65,
                     max_output_tokens=2048,
-                    thinking_config=types.ThinkingConfig(thinking_level="low"),
+                    thinking_config=fast_thinking(model),
                 ),
             )
             raw = (resp.text or "").strip()
@@ -154,7 +214,7 @@ def generate_counterparty_turn(
         try:
             messages = [{"role": "system", "content": sys_prompt}, *conversation_history[-8:]]
             messages.append({"role": "user", "content": player_input})
-            with httpx.Client(timeout=8.0) as client:
+            with httpx.Client(timeout=6.0) as client:
                 resp = client.post(
                     "https://openrouter.ai/api/v1/chat/completions",
                     headers={"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"},

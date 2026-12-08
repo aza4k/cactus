@@ -1,4 +1,9 @@
+import 'package:dio/dio.dart';
+
 import '../network/api_client.dart';
+
+/// The server may wait for the AI counterparty (up to ~18 s) before it answers.
+final _aiTurn = Options(receiveTimeout: const Duration(seconds: 35));
 
 class GameActionResult {
   final Map<String, dynamic> session;
@@ -31,6 +36,7 @@ class GameRepository {
         if (isDaily) 'is_daily': true,
         'replay_session_id': ?replaySessionId,
       },
+      options: _aiTurn,
     );
     return Map<String, dynamic>.from(res.data['session'] as Map);
   }
@@ -43,6 +49,7 @@ class GameRepository {
     final res = await _api.dio.post(
       '/api/v1/game/$sessionId/action/',
       data: {...payload, 'language': lang},
+      options: _aiTurn,
     );
     return GameActionResult(
       session: Map<String, dynamic>.from(res.data['session'] as Map),
@@ -65,6 +72,8 @@ class GameRepository {
         'duration_seconds': durationSeconds,
         'language': lang,
       },
+      // The server answers a repeated verdict with the stored result.
+      options: Options(extra: {CactusApiClient.idempotent: true}),
     );
     return Map<String, dynamic>.from(res.data as Map);
   }

@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../features/auth/auth_form_screen.dart';
 import '../config/app_env.dart';
 import '../l10n/strings.dart';
+import '../audio/haptics.dart';
 import '../state/app_providers.dart';
 import '../theme/cactus_theme.dart';
 import 'app_tour.dart';
@@ -88,9 +89,7 @@ class _CactusPressableState extends ConsumerState<CactusPressable> {
       onTap: widget.onTap == null
           ? null
           : () {
-              if (ref.read(preferencesProvider).hapticsEnabled) {
-                HapticFeedback.selectionClick();
-              }
+              Haptics.fire(ref, Haptic.tap);
               widget.onTap!();
             },
       child: AnimatedScale(
@@ -676,9 +675,7 @@ class CactusBottomNavBar extends ConsumerWidget {
                   },
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
-                    if (ref.read(preferencesProvider).hapticsEnabled) {
-                      HapticFeedback.selectionClick();
-                    }
+                    Haptics.fire(ref, Haptic.tap);
                     onSelect(i);
                   },
                   child: AnimatedContainer(
@@ -1719,8 +1716,10 @@ class _CactusSettingsScreenState extends ConsumerState<CactusSettingsScreen> {
                         icon: LucideIcons.smartphone,
                         label: S.tr(lang, 'haptics'),
                         value: prefs.hapticsEnabled,
-                        onChanged: (v) =>
-                            ref.read(preferencesProvider.notifier).setHaptics(v),
+                        onChanged: (v) {
+                          ref.read(preferencesProvider.notifier).setHaptics(v);
+                          if (v) Haptics.play(Haptic.success);
+                        },
                       ),
                     ],
                   ),

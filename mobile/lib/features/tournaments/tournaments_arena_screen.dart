@@ -29,6 +29,9 @@ class _TournamentsArenaScreenState
   final _msgCtrl = TextEditingController();
   WebSocketChannel? _ws;
   StreamSubscription? _wsSub;
+  String? _wsCode;
+  Timer? _wsRetry;
+  int _wsAttempts = 0;
   bool _busy = false;
 
   @override
@@ -40,6 +43,13 @@ class _TournamentsArenaScreenState
   }
 
   void _disconnectWs() {
+    _wsCode = null;
+    _wsRetry?.cancel();
+    _wsRetry = null;
+    _closeSocket();
+  }
+
+  void _closeSocket() {
     _wsSub?.cancel();
     _wsSub = null;
     _ws?.sink.close();
@@ -48,23 +58,61 @@ class _TournamentsArenaScreenState
 
   Future<void> _connectWs(String code) async {
     _disconnectWs();
+    _wsCode = code;
+    _wsAttempts = 0;
+    await _openSocket();
+  }
+
+  Future<void> _openSocket() async {
+    final code = _wsCode;
+    if (code == null || !mounted) return;
+    _closeSocket();
     try {
       final api = ref.read(apiClientProvider);
       final token = await api.getAccessToken();
-      final wsBase = api.wsBaseUrl;
+      if (_wsCode != code) return;
       final uri = Uri.parse(
-        '$wsBase/ws/tournaments/$code/${token != null ? '?token=$token' : ''}',
+        '${api.wsBaseUrl}/ws/tournaments/$code/${token != null ? '?token=$token' : ''}',
       );
-      _ws = WebSocketChannel.connect(uri);
-      _wsSub = _ws!.stream.listen((raw) async {
-        try {
-          final decoded = jsonDecode(raw.toString());
-          if (decoded is Map && decoded['lobby'] is Map) {
-            await _refreshLobbyInLocale();
-          }
-        } catch (_) {}
-      }, onError: (_) {});
-    } catch (_) {}
+      final ws = WebSocketChannel.connect(uri);
+      _ws = ws;
+      _wsSub = ws.stream.listen(
+        (raw) async {
+          _wsAttempts = 0;
+          try {
+            final decoded = jsonDecode(raw.toString());
+            if (decoded is Map && decoded['lobby'] is Map) {
+              await _refreshLobbyInLocale();
+            }
+          } catch (_) {}
+        },
+        onError: (_) {},
+        onDone: () {
+          // 4401/4403: the server refused this player; retrying will not help.
+          final refused = ws.closeCode == 4401 || ws.closeCode == 4403;
+          if (_ws == ws && !refused) _scheduleReconnect();
+        },
+        cancelOnError: true,
+      );
+      await ws.ready;
+    } catch (_) {
+      _scheduleReconnect();
+    }
+  }
+
+  /// The connection dropped (weak signal, tunnel, Wi-Fi to mobile data): reconnect
+  /// with a growing pause and fetch the room once, so no move is missed.
+  void _scheduleReconnect() {
+    if (_wsCode == null || !mounted || _wsRetry != null) return;
+    if (_lobby?['status'] == 'completed') return;
+    final seconds = [1, 2, 4, 8, 15][_wsAttempts.clamp(0, 4)];
+    _wsAttempts++;
+    _wsRetry = Timer(Duration(seconds: seconds), () async {
+      _wsRetry = null;
+      if (_wsCode == null || !mounted) return;
+      await _refreshLobbyInLocale();
+      await _openSocket();
+    });
   }
 
   Future<void> _refreshLobbyInLocale() async {

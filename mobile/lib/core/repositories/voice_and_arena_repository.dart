@@ -33,6 +33,7 @@ class VoiceRepository {
         'bundled_audio': true,
         'reasons': ?reasons,
       },
+      options: Options(receiveTimeout: const Duration(seconds: 30)),
     );
     return Map<String, dynamic>.from(res.data as Map);
   }

@@ -77,6 +77,8 @@ flutter:
     - assets/avatars/
     # Pre-recorded phone-call lines (Gemini TTS, generated once): <persona>_<lang>_<line>.mp3
     - assets/voice/
+    # Caller lines of the phone-call tasks: <digest>.mp3 (backend: manage.py record_call_lines)
+    - assets/voice/tasks/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

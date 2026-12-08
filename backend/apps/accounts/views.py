@@ -376,12 +376,14 @@ class AIConfigView(APIView):
     permission_classes = [permissions.IsAdminUser]
 
     def get(self, _request):
+        from apps.gameplay.ai_orchestrator import fast_model
+
         key = (os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", "")).strip()
         active = bool(key and not key.startswith("demo_"))
         return Response(
             {
                 "gemini_configured": active,
-                "chat_model": "gemini-2.5-flash" if active else "cactus-neural-stage-engine",
+                "chat_model": fast_model("CASE_DIALOGUE_MODEL") if active else "cactus-neural-stage-engine",
                 "tts_engine": (
                     os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")
                     if active and os.getenv("USE_GEMINI_TTS", "true").lower() in ("1", "true", "yes")

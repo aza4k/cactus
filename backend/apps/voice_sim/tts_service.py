@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import wave
 from pathlib import Path
@@ -119,6 +120,38 @@ def pick_gemini_voice(speaker: str | None, gender: str) -> str:
     return pool[_stable_hash((speaker or "caller").strip().lower()) % len(pool)]
 
 
+def _encode_mp3(data: bytes, path: Path, kbps: int = 48) -> bool:
+    """Gemini speech as a 48 kbps MP3: a 6 s line is ~40 KB instead of ~600 KB of WAV,
+    which matters on a weak mobile connection. False when the encoder is not installed."""
+    try:
+        import io
+
+        import lameenc
+    except ImportError:
+        return False
+    rate, channels, pcm = 24000, 1, data
+    try:
+        if data[:4] == b"RIFF":
+            with wave.open(io.BytesIO(data), "rb") as wf:
+                if wf.getsampwidth() != 2:
+                    return False
+                rate, channels = wf.getframerate(), wf.getnchannels()
+                pcm = wf.readframes(wf.getnframes())
+        enc = lameenc.Encoder()
+        enc.set_bit_rate(kbps)
+        enc.set_in_sample_rate(rate)
+        enc.set_channels(channels)
+        enc.set_quality(5)
+        mp3 = bytes(enc.encode(pcm) + enc.flush())
+    except Exception:
+        logger.warning("MP3 encoding failed, keeping WAV", exc_info=True)
+        return False
+    if len(mp3) < 500:
+        return False
+    path.write_bytes(mp3)
+    return True
+
+
 def _pcm_or_wav_to_wav(data: bytes, path: Path) -> None:
     if data[:4] == b"RIFF":  # newer models already return a complete WAV file
         path.write_bytes(data)
@@ -158,6 +191,35 @@ def tts_digest(text: str, *, lang: str, gender: str, voice: str, urgent: bool) -
     ).hexdigest()[:24]
 
 
+def gemini_speech(text: str, *, lang: str, voice: str, urgent: bool, timeout_ms: int = 12_000) -> bytes | None:
+    """Gemini Flash TTS audio (WAV or raw 24 kHz PCM), or None when no key is configured.
+    Raises on API errors."""
+    key = (os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", "")).strip()
+    if not key or key.startswith("demo_"):
+        return None
+    from google.genai import types
+
+    from apps.gameplay.ai_orchestrator import gemini_client
+
+    model = os.getenv("GEMINI_TTS_MODEL", "").strip()
+    if "flash" not in model or "tts" not in model or "pro" in model:
+        model = "gemini-3.8-flash-tts"  # Pro TTS is slower; only Flash TTS is used
+    # v1beta (speech_config exists only there). Measured ~3 s; past 12 s Edge is quicker.
+    resp = gemini_client(key, timeout_ms).models.generate_content(
+        model=model,
+        contents=build_tts_prompt(text, lang=lang, urgent=urgent),
+        config=types.GenerateContentConfig(
+            response_modalities=["AUDIO"],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))
+            ),
+        ),
+    )
+    part = resp.candidates[0].content.parts[0]
+    audio = getattr(getattr(part, "inline_data", None), "data", None)
+    return audio if audio and len(audio) > 1000 else None
+
+
 def synthesize_call_audio(
     text: str,
     *,
@@ -180,7 +242,6 @@ def synthesize_call_audio(
     if gender not in ("male", "female"):
         gender = guess_speaker_gender(speaker)
     gemini_voice = pick_gemini_voice(speaker, gender)
-    gemini_model = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip()
 
     digest = tts_digest(clean_text, lang=lang, gender=gender, voice=gemini_voice, urgent=urgent)
     mp3_path = cache_dir / f"{digest}.mp3"
@@ -192,33 +253,12 @@ def synthesize_call_audio(
         return f"{settings.MEDIA_URL}tts_cache/{mp3_path.name}"
 
     # 1. Gemini TTS, on by default when a key is configured
-    gemini_key = (os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", "")).strip()
-    use_gemini_tts = os.getenv("USE_GEMINI_TTS", "true").lower() in ("1", "true", "yes")
-    if gemini_key and use_gemini_tts and not gemini_key.startswith("demo_"):
+    if os.getenv("USE_GEMINI_TTS", "true").lower() in ("1", "true", "yes"):
         try:
-            from google import genai
-            from google.genai import types
-
-            # speech_config only exists on v1beta; the SDK default (v1) rejects it.
-            client = genai.Client(
-                api_key=gemini_key,
-                http_options=types.HttpOptions(api_version="v1beta", timeout=25_000),
-            )
-            resp = client.models.generate_content(
-                model=gemini_model,
-                contents=build_tts_prompt(clean_text, lang=lang, urgent=urgent),
-                config=types.GenerateContentConfig(
-                    response_modalities=["AUDIO"],
-                    speech_config=types.SpeechConfig(
-                        voice_config=types.VoiceConfig(
-                            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=gemini_voice)
-                        )
-                    ),
-                ),
-            )
-            part = resp.candidates[0].content.parts[0]
-            audio = getattr(getattr(part, "inline_data", None), "data", None)
-            if audio and len(audio) > 1000:
+            audio = gemini_speech(clean_text, lang=lang, voice=gemini_voice, urgent=urgent)
+            if audio:
+                if _encode_mp3(audio, mp3_path):
+                    return f"{settings.MEDIA_URL}tts_cache/{mp3_path.name}"
                 _pcm_or_wav_to_wav(audio, wav_path)
                 return f"{settings.MEDIA_URL}tts_cache/{wav_path.name}"
         except Exception:
@@ -300,6 +340,32 @@ def _start_job(digest: str, params: dict) -> threading.Event:
     return ev
 
 
+def spoken_text(text: str) -> str:
+    """The part of a line a voice reads: stage directions in parentheses are left out."""
+    return re.sub(r"\s{2,}", " ", re.sub(r"\([^)]*\)", "", text or "")).strip()
+
+
+def line_digest(
+    text: str, *, lang: str, gender: str | None = None, urgent: bool = True, speaker: str | None = None
+) -> tuple[str, dict]:
+    """(digest, synthesis params) of a spoken line: the same line always gets the same digest."""
+    clean_text = (text or "").strip()
+    if gender not in ("male", "female"):
+        gender = guess_speaker_gender(speaker)
+    voice = pick_gemini_voice(speaker, gender)
+    digest = tts_digest(clean_text, lang=lang, gender=gender, voice=voice, urgent=urgent)
+    return digest, {"text": clean_text, "lang": lang, "gender": gender, "urgent": bool(urgent), "speaker": speaker}
+
+
+# Digests of the lines the app ships as recordings (assets/voice/tasks/<digest>.mp3), written by
+# `manage.py record_call_lines`. The server does not synthesize them ahead of time.
+_BUNDLED_PATH = Path(__file__).with_name("bundled_call_lines.json")
+try:
+    BUNDLED_DIGESTS = frozenset(json.loads(_BUNDLED_PATH.read_text(encoding="utf-8")))
+except (OSError, ValueError):
+    BUNDLED_DIGESTS = frozenset()
+
+
 def tts_audio_url(
     text: str,
     *,
@@ -309,20 +375,17 @@ def tts_audio_url(
     speaker: str | None = None,
 ) -> str | None:
     """Audio address for a spoken line without waiting for synthesis (see the note above)."""
-    clean_text = (text or "").strip()
-    if not clean_text:
+    if not (text or "").strip():
         return None
-    if gender not in ("male", "female"):
-        gender = guess_speaker_gender(speaker)
-    voice = pick_gemini_voice(speaker, gender)
-    digest = tts_digest(clean_text, lang=lang, gender=gender, voice=voice, urgent=urgent)
+    digest, params = line_digest(text, lang=lang, gender=gender, urgent=urgent, speaker=speaker)
     ready = cached_audio_file(digest)
     if ready:
         return f"{settings.MEDIA_URL}tts_cache/{ready.name}"
-    params = {"text": clean_text, "lang": lang, "gender": gender, "urgent": bool(urgent), "speaker": speaker}
     # Kept next to the audio so any worker process can produce the file on request.
     (_cache_dir() / f"{digest}.json").write_text(json.dumps(params, ensure_ascii=False), encoding="utf-8")
-    _start_job(digest, params)
+    if digest not in BUNDLED_DIGESTS:
+        _start_job(digest, params)
+    # A bundled line plays from the app; older app versions fetch this address and get it made then.
     return f"/api/v1/voice/tts/{digest}/"
 
 

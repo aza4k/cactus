@@ -8,6 +8,15 @@ class CactusApiClient {
   static const _kAccessKey = 'cactus_access_token';
   static const _kRefreshKey = 'cactus_refresh_token';
   static const _kLegacyBaseUrlKey = 'cactus_api_base_url';
+  static const _kAttempt = 'retry_attempt';
+  static const _kAfterRefresh = 'after_refresh';
+
+  /// Request option: the server answers a repeat of this POST with the same result,
+  /// so it may be resent after a lost answer.
+  static const idempotent = 'idempotent';
+  static const _maxRetries = 2;
+
+  Future<String?>? _refreshing;
 
   /// App language, sent as Accept-Language so server messages match the UI.
   static String language = 'ru';
@@ -28,8 +37,9 @@ class CactusApiClient {
     dio = Dio(
       BaseOptions(
         baseUrl: _baseUrl,
-        connectTimeout: const Duration(seconds: 12),
-        receiveTimeout: const Duration(seconds: 15),
+        connectTimeout: const Duration(seconds: 15),
+        sendTimeout: const Duration(seconds: 20),
+        receiveTimeout: const Duration(seconds: 20),
         headers: {'Content-Type': 'application/json'},
       ),
     );
@@ -61,35 +71,35 @@ class CactusApiClient {
           handler.next(response);
         },
         onError: (err, handler) async {
+          final o = err.requestOptions;
+          // Weak signal: try again a couple of times before giving up.
+          if (_shouldRetry(err)) {
+            final attempt = (o.extra[_kAttempt] as int? ?? 0) + 1;
+            o.extra[_kAttempt] = attempt;
+            await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
+            try {
+              return handler.resolve(await dio.fetch(o));
+            } on DioException catch (e) {
+              return handler.next(e);
+            }
+          }
           // No network or the server is down: show the last good answer instead of an error.
-          if (ResponseCache.isCacheable(err.requestOptions) &&
-              ResponseCache.isOfflineError(err) &&
-              !kDebugMode) {
-            final cached = await ResponseCache.responseFor(err.requestOptions);
+          if (ResponseCache.isCacheable(o) && ResponseCache.isOfflineError(err) && !kDebugMode) {
+            final cached = await ResponseCache.responseFor(o);
             if (cached != null) return handler.resolve(cached);
           }
           if (err.response?.statusCode == 401 &&
-              !err.requestOptions.path.contains('/auth/refresh/') &&
-              !err.requestOptions.path.contains('/auth/login/')) {
-            final prefs = await SharedPreferences.getInstance();
-            final refresh = prefs.getString(_kRefreshKey);
-            if (refresh != null && refresh.isNotEmpty) {
+              o.extra[_kAfterRefresh] != true &&
+              !o.path.contains('/auth/refresh/') &&
+              !o.path.contains('/auth/login/')) {
+            final newAccess = await _refreshAccess();
+            if (newAccess != null) {
+              o.headers['Authorization'] = 'Bearer $newAccess';
+              o.extra[_kAfterRefresh] = true;
               try {
-                final refreshDio = Dio(BaseOptions(baseUrl: _baseUrl));
-                final res = await refreshDio.post(
-                  '/api/v1/auth/refresh/',
-                  data: {'refresh': refresh},
-                );
-                final newAccess = res.data['access'] as String?;
-                final newRefresh = res.data['refresh'] as String?;
-                if (newAccess != null) {
-                  await saveTokens(newAccess, newRefresh ?? refresh);
-                  err.requestOptions.headers['Authorization'] = 'Bearer $newAccess';
-                  final cloneReq = await dio.fetch(err.requestOptions);
-                  return handler.resolve(cloneReq);
-                }
-              } catch (_) {
-                await clearTokens();
+                return handler.resolve(await dio.fetch(o));
+              } on DioException catch (e) {
+                return handler.next(e);
               }
             }
           }
@@ -126,6 +136,68 @@ class CactusApiClient {
         },
       ),
     );
+  }
+
+  bool _shouldRetry(DioException e) {
+    final o = e.requestOptions;
+    if (o.extra[ResponseCache.cacheOnly] == true) return false;
+    if ((o.extra[_kAttempt] as int? ?? 0) >= _maxRetries) return false;
+    if (o.data is Stream || o.responseType == ResponseType.stream) return false;
+    final safe = o.method.toUpperCase() == 'GET' || o.extra[idempotent] == true;
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+        // The request never left the phone: safe to send again whatever it is.
+        return true;
+      case DioExceptionType.connectionError:
+      case DioExceptionType.receiveTimeout:
+      case DioExceptionType.sendTimeout:
+        return safe;
+      case DioExceptionType.badResponse:
+        final code = e.response?.statusCode ?? 0;
+        return safe && (code == 502 || code == 503 || code == 504);
+      default:
+        return false;
+    }
+  }
+
+  /// One refresh at a time. The server rotates refresh tokens, so two parallel refreshes
+  /// would make the second one fail and sign the player out.
+  Future<String?> _refreshAccess() {
+    return _refreshing ??= _doRefresh().whenComplete(() => _refreshing = null);
+  }
+
+  Future<String?> _doRefresh() async {
+    final prefs = await SharedPreferences.getInstance();
+    final refresh = prefs.getString(_kRefreshKey);
+    if (refresh == null || refresh.isEmpty) return null;
+    final refreshDio = Dio(
+      BaseOptions(
+        baseUrl: _baseUrl,
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 20),
+      ),
+    );
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final res = await refreshDio.post('/api/v1/auth/refresh/', data: {'refresh': refresh});
+        final newAccess = res.data['access'] as String?;
+        if (newAccess == null) return null;
+        await saveTokens(newAccess, (res.data['refresh'] as String?) ?? refresh);
+        return newAccess;
+      } on DioException catch (e) {
+        final code = e.response?.statusCode;
+        if (code == 400 || code == 401) {
+          // The refresh token really expired: the session is over.
+          await clearTokens();
+          return null;
+        }
+        // Network trouble: keep the tokens so the player stays signed in.
+        if (attempt < 2) await Future<void>.delayed(Duration(seconds: 1 + attempt));
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
   }
 
   /// Cleans up any legacy custom URL saved by older prototype builds.

@@ -27,3 +27,5 @@ requests==2.34.2
 # AI counterparty + voice (optional at runtime; the app falls back to scripted dialogue)
 google-genai==3.6.1
 edge-tts==7.3.1
+# Gemini speech arrives as WAV; MP3 is ~10x smaller to send to phones
+lameenc==1.9.0

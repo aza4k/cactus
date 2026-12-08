@@ -1,6 +1,7 @@
 import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -50,6 +51,9 @@ class Reminders {
     if (_syncedKey == key) return;
     _syncedKey = key;
     try {
+      // Called from build(): wait until the first screen is on, so Android has an
+      // activity to show the permission dialog over.
+      await SchedulerBinding.instance.endOfFrame;
       if (!await _init()) return;
       await _plugin
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()

@@ -2,6 +2,7 @@
 20 Progressive, Human-Written Scenarios (Unit 1 Beginner -> Unit 5 Finale).
 Written in natural, everyday Uzbek, Russian, and English, zero robotic AI jargon.
 """
+from apps.scenarios.call_scripts import apply_call_scripts
 
 
 def _make_msg_case(
@@ -2273,3 +2274,6 @@ PROGRESSIVE_CURRICULUM = [
         },
     ),
 ]
+
+# Phone calls follow fixed, pre-recorded scripts (see call_scripts.py).
+apply_call_scripts(PROGRESSIVE_CURRICULUM)

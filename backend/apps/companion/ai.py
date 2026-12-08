@@ -2,7 +2,7 @@
 import json
 import logging
 
-from apps.gameplay.ai_orchestrator import get_active_gemini_key
+from apps.gameplay.ai_orchestrator import fast_model, fast_thinking, gemini_client, get_active_gemini_key
 
 logger = logging.getLogger(__name__)
 
@@ -96,13 +96,9 @@ def _prepare(*, lang, level, profile, mode, text, history, image):
     key = get_active_gemini_key()
     if not key or not level.get("model"):
         return None
-    from google import genai
     from google.genai import types
 
-    client = genai.Client(
-        api_key=key,
-        http_options=types.HttpOptions(api_version="v1beta", timeout=40_000),
-    )
+    client = gemini_client(key, 20_000)
     system = _persona(lang, level, profile)
     if mode in ("check", "image"):
         system += "\n" + CHECK_INSTRUCTION
@@ -127,7 +123,7 @@ def _prepare(*, lang, level, profile, mode, text, history, image):
         temperature=0.4 if mode != "chat" else 0.7,
         max_output_tokens=4096,
         # Flash answers chat and checks well without long reasoning; this keeps replies fast.
-        thinking_config=types.ThinkingConfig(thinking_level="low"),
+        thinking_config=fast_thinking(level["model"]),
     )
     if mode in ("check", "image"):
         config.response_mime_type = "application/json"

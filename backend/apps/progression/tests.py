@@ -182,6 +182,20 @@ class GddP0IntegrityTests(TestCase):
         stats = {c["stat"] for c in res.data["stat_contributions"]}
         self.assertNotIn("resilience", stats)
 
+    def test_repeated_verdict_returns_the_same_result(self):
+        """A phone that lost the answer on a weak network resends the verdict."""
+        tpl = self._fraud_template()
+        sid = self.client.post(
+            "/api/v1/game/start/", {"template_id": str(tpl.id), "language": "en"}, format="json"
+        ).data["session"]["session_id"]
+        body = {"verdict": "fraudster", "tactic_code": tpl.primary_tactic_code, "duration_seconds": 5}
+        first = self.client.post(f"/api/v1/game/{sid}/verdict/", body, format="json")
+        again = self.client.post(f"/api/v1/game/{sid}/verdict/", body, format="json")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.data["xp_earned"], first.data["xp_earned"])
+        self.assertEqual(again.data["verdict_correct"], first.data["verdict_correct"])
+
     def test_tool_revealed_clue_does_not_grow_awareness(self):
         tpl = self._fraud_template()
         loc = tpl.translations.get("en", {})
