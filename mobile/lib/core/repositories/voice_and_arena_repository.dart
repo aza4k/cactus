@@ -11,7 +11,8 @@ class VoiceRepository {
   Future<Map<String, dynamic>> startCall(String lang) async {
     final res = await _api.dio.post(
       '/api/v1/voice/start/',
-      data: {'language': lang},
+      // The app ships recordings of every caller line: the server makes no speech.
+      data: {'language': lang, 'bundled_audio': true},
     );
     return Map<String, dynamic>.from(res.data as Map);
   }
@@ -21,6 +22,7 @@ class VoiceRepository {
     required String action,
     required int durationSeconds,
     String transcript = '',
+    List<String>? reasons,
   }) async {
     final res = await _api.dio.post(
       '/api/v1/voice/$voiceSessionId/turn/',
@@ -28,6 +30,8 @@ class VoiceRepository {
         'action': action,
         'transcript': transcript,
         'duration_seconds': durationSeconds,
+        'bundled_audio': true,
+        'reasons': ?reasons,
       },
     );
     return Map<String, dynamic>.from(res.data as Map);

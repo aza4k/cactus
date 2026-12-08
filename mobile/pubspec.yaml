@@ -73,6 +73,8 @@ flutter:
     - assets/sounds/sfx/
     # Preset profile pictures (DiceBear Notionists, CC0, see assets/avatars/LICENSE.txt)
     - assets/avatars/
+    # Pre-recorded phone-call lines (Gemini TTS, generated once): <persona>_<lang>_<line>.mp3
+    - assets/voice/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

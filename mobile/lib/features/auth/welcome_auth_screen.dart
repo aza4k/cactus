@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -7,6 +8,7 @@ import '../../core/state/app_providers.dart';
 import '../../core/theme/cactus_theme.dart';
 import '../../core/widgets/cactus_mascot.dart';
 import '../../core/widgets/duo_widgets.dart';
+import '../../core/widgets/google_sign_in_button.dart';
 import 'auth_form_screen.dart';
 
 /// Welcome Screen in Dark-Lime Cyber Palette with Live-Animated "Cactus" Pet.
@@ -297,12 +299,10 @@ class _WelcomeAuthScreenState extends ConsumerState<WelcomeAuthScreen> {
                         ? null
                         : () => _openAuth(context, isRegister: true),
                   ),
-                  if (AppEnv.googleServerClientId.isNotEmpty) ...[
+                  if (!kIsWeb && AppEnv.googleServerClientId.isNotEmpty) ...[
                     const SizedBox(height: 12),
-                    DuoButton(
+                    GoogleSignInButton(
                       label: S.tr(lang, 'google_continue'),
-                      icon: LucideIcons.logIn,
-                      isPrimary: false,
                       loading: auth.busy,
                       onPressed: auth.busy ? null : _google,
                     ),

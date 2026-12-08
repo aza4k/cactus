@@ -32,6 +32,22 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
   Map<String, dynamic>? _prepared;
   Future<Map<String, dynamic>>? _preparing;
   String _latestCallerText = '';
+  // Caller id and language of this call: pick the bundled recording of each line.
+  String _personaCode = '';
+  String _callLang = 'ru';
+  // Checks the player already used on this caller (code word, official call-back).
+  final Set<String> _usedTools = {};
+  // Signs offered when ending the call ("why is this a scam?").
+  List<String> _flagOptions = const [
+    'urgency',
+    'asks_secret',
+    'authority',
+    'threat',
+    'payment',
+    'unknown_number',
+    'easy_money',
+    'polite',
+  ];
   bool _busy = false;
 
   final AudioPlayer _player = AudioPlayer();
@@ -75,6 +91,9 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
     _callerName = (d['caller_name'] ?? '').toString();
     _callerRole = (d['caller_role'] ?? '').toString();
     _callerNumber = (d['caller_number'] ?? '').toString();
+    _personaCode = (d['persona_code'] ?? '').toString();
+    final opts = (d['flag_options'] as List?)?.map((e) => e.toString()).toList();
+    if (opts != null && opts.isNotEmpty) _flagOptions = opts;
     _quickReplies = ((d['quick_replies'] as List?) ?? const [])
         .map((e) => e.toString())
         .toList();
@@ -124,9 +143,23 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
   Future<void> _playCallerVoice(
     String? relAudioUrl,
     String text,
-    String lang,
-  ) async {
+    String lang, {
+    String? lineId,
+  }) async {
     if (!ref.read(preferencesProvider).soundEnabled) return;
+    // 1. Recording shipped inside the app: plays at once, no network, no AI request.
+    if (lineId != null && lineId.isNotEmpty && _personaCode.isNotEmpty) {
+      try {
+        if (_aiSpeaking) {
+          try {
+            await _player.stop().timeout(const Duration(milliseconds: 300));
+          } catch (_) {}
+        }
+        await _player.play(AssetSource('voice/${_personaCode}_${_callLang}_$lineId.mp3'));
+        return;
+      } catch (_) {}
+    }
+    // 2. Speech made by the server (older servers), 3. the phone's own voice.
     if (relAudioUrl != null && relAudioUrl.isNotEmpty) {
       try {
         if (_aiSpeaking) {
@@ -167,12 +200,18 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
       setState(() {
         _voiceId = d['voice_session_id'].toString();
         _applyCaller(d);
+        _callLang = lang;
         _latestCallerText = d['opening_line'].toString();
         _phase = 1;
         _busy = false;
       });
 
-      _playCallerVoice(d['audio_url']?.toString(), _latestCallerText, lang);
+      _playCallerVoice(
+        d['audio_url']?.toString(),
+        _latestCallerText,
+        lang,
+        lineId: d['line_id']?.toString() ?? 'opening',
+      );
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted && _phase == 1) setState(() => _seconds++);
       });
@@ -212,9 +251,16 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
     }
   }
 
-  Future<void> _sendTurn(String action, {String transcript = ''}) async {
+  Future<void> _sendTurn(
+    String action, {
+    String transcript = '',
+    List<String>? reasons,
+  }) async {
     if (_voiceId == null || _busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      if (action.startsWith('tool_')) _usedTools.add(action);
+    });
     final lang = ref.read(localeProvider);
     try {
       final d = await ref.read(voiceRepositoryProvider).sendTurn(
@@ -222,6 +268,7 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
             action: action,
             transcript: transcript,
             durationSeconds: _seconds,
+            reasons: reasons,
           );
       if (d['completed'] == true) {
         _timer?.cancel();
@@ -229,6 +276,10 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
           ref
               .read(authProvider.notifier)
               .updateUserMap(Map<String, dynamic>.from(d['user'] as Map));
+        }
+        final unlocked = (d['newly_unlocked_achievements'] as List?) ?? const [];
+        if (unlocked.isNotEmpty) {
+          ref.read(unlockedTrophyQueueProvider.notifier).enqueueAll(unlocked);
         }
         if (mounted) {
           setState(() {
@@ -248,7 +299,12 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
           _busy = false;
         });
         if (reply.isNotEmpty) {
-          _playCallerVoice(d['audio_url']?.toString(), reply, lang);
+          _playCallerVoice(
+            d['audio_url']?.toString(),
+            reply,
+            lang,
+            lineId: d['line_id']?.toString(),
+          );
         }
       }
     } catch (_) {
@@ -256,6 +312,23 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
         setState(() => _busy = false);
         _showToast(S.tr(lang, 'err_network_clean'));
       }
+    }
+  }
+
+  /// Hanging up is a decision: the player names the signs that gave the caller away.
+  Future<void> _openDecisionSheet(String lang) async {
+    final picked = await showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: CactusColors.darkSurface1,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => _DecisionSheet(lang: lang, options: _flagOptions),
+    );
+    if (picked != null && mounted) {
+      await _safeStopAudio();
+      _sendTurn('expose_scam', reasons: picked);
     }
   }
 
@@ -272,7 +345,7 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(22),
                 child: CactusCard(
                   glowLime: !breached,
@@ -317,6 +390,15 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                               color: pal.accentInk,
                             ),
                           ),
+                        ),
+                      ],
+                      if (_outcome!['flags'] is Map) ...[
+                        const SizedBox(height: 18),
+                        _FlagBreakdown(
+                          lang: lang,
+                          flags: Map<String, dynamic>.from(_outcome!['flags'] as Map),
+                          breached: breached,
+                          verified: _outcome!['verified'] == true,
                         ),
                       ],
                       const SizedBox(height: 22),
@@ -591,6 +673,12 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                           ),
                         ),
                         const SizedBox(height: 12),
+                        // 1. Answer the caller.
+                        _CallSectionLabel(
+                          icon: LucideIcons.messageCircle,
+                          text: S.tr(lang, 'call_step_answer'),
+                        ),
+                        const SizedBox(height: 6),
                         // Wrap (not a horizontal list) so every quick reply stays fully
                         // visible on narrow screens instead of being clipped at the edge.
                         Wrap(
@@ -602,28 +690,23 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                               CactusPressable(
                                 onTap: _busy
                                     ? null
-                                    : () => _sendTurn(
-                                          'speech',
-                                          transcript: chip,
-                                        ),
+                                    : () => _sendTurn('speech', transcript: chip),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 13,
-                                    vertical: 8,
+                                    vertical: 9,
                                   ),
                                   decoration: BoxDecoration(
                                     color: CactusColors.darkSurface2,
                                     borderRadius: BorderRadius.circular(99),
-                                    border: Border.all(
-                                      color: CactusColors.darkBorder,
-                                    ),
+                                    border: Border.all(color: CactusColors.darkBorder),
                                   ),
                                   child: Text(
                                     chip,
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(
                                       color: Colors.white,
-                                      fontSize: 12,
+                                      fontSize: 12.5,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -631,38 +714,14 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                               ),
                           ],
                         ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: CactusButton(
-                                label: S.tr(lang, 'ask_code_word'),
-                                icon: LucideIcons.keyRound,
-                                isPrimary: false,
-                                compact: true,
-                                onPressed: () => _sendTurn('tool_password'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: CactusButton(
-                                label: S.tr(lang, 'official_callback'),
-                                icon: LucideIcons.phoneForwarded,
-                                isPrimary: false,
-                                compact: true,
-                                onPressed: () => _sendTurn('tool_callback'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         Row(
                           children: [
                             CactusPressable(
                               onTap: _toggleMic,
                               child: Container(
-                                width: 48,
-                                height: 48,
+                                width: 44,
+                                height: 44,
                                 decoration: BoxDecoration(
                                   color: _listening
                                       ? CactusColors.danger
@@ -670,10 +729,8 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                                   shape: BoxShape.circle,
                                 ),
                                 child: Icon(
-                                  _listening
-                                      ? LucideIcons.micOff
-                                      : LucideIcons.mic,
-                                  size: 20,
+                                  _listening ? LucideIcons.micOff : LucideIcons.mic,
+                                  size: 19,
                                   color: Colors.white,
                                 ),
                               ),
@@ -684,7 +741,7 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                                 controller: _inputCtrl,
                                 style: const TextStyle(color: Colors.white),
                                 decoration: InputDecoration(
-                                  hintText: S.tr(lang, 'chat_hint'),
+                                  hintText: S.tr(lang, 'call_say_hint'),
                                   isDense: true,
                                 ),
                                 onSubmitted: (v) {
@@ -703,28 +760,95 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
                                 _sendTurn('speech', transcript: v);
                               },
                               child: Container(
-                                width: 46,
-                                height: 46,
+                                width: 44,
+                                height: 44,
                                 decoration: const BoxDecoration(
                                   color: CactusColors.lime,
                                   shape: BoxShape.circle,
                                 ),
                                 child: const Icon(
                                   LucideIcons.send,
-                                  size: 18,
+                                  size: 17,
                                   color: Color(0xFF0E1109),
                                 ),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 10),
-                        CactusButton(
-                          label: S.tr(lang, 'block_scammer'),
-                          icon: LucideIcons.phoneOff,
-                          isDanger: true,
-                          loading: _busy,
-                          onPressed: () => _sendTurn('expose_scam'),
+                        const SizedBox(height: 12),
+                        // 2. Check who is really calling.
+                        _CallSectionLabel(
+                          icon: LucideIcons.shieldCheck,
+                          text: S.tr(lang, 'call_step_check'),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _CheckTile(
+                                icon: LucideIcons.keyRound,
+                                label: S.tr(lang, 'ask_code_word'),
+                                done: _usedTools.contains('tool_password'),
+                                onTap: _busy ? null : () => _sendTurn('tool_password'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _CheckTile(
+                                icon: LucideIcons.phoneForwarded,
+                                label: S.tr(lang, 'official_callback'),
+                                done: _usedTools.contains('tool_callback'),
+                                onTap: _busy ? null : () => _sendTurn('tool_callback'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        // 3. Decide: hanging up asks why it is a scam.
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                S.tr(lang, 'call_end_hint'),
+                                style: const TextStyle(
+                                  color: CactusColors.darkInkMuted,
+                                  fontSize: 12,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            CactusPressable(
+                              onTap: _busy ? null : () => _openDecisionSheet(lang),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 60,
+                                    height: 60,
+                                    decoration: const BoxDecoration(
+                                      color: CactusColors.danger,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      LucideIcons.phoneOff,
+                                      color: Colors.white,
+                                      size: 24,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    S.tr(lang, 'call_end_btn'),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -735,6 +859,221 @@ class _VoiceVishingScreenState extends ConsumerState<VoiceVishingScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+class _CallSectionLabel extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _CallSectionLabel({required this.icon, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 14, color: CactusColors.lime),
+        const SizedBox(width: 6),
+        Text(
+          text,
+          style: const TextStyle(
+            color: CactusColors.darkInkMuted,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.4,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A verification step; shows a check mark once the player used it on this caller.
+class _CheckTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool done;
+  final VoidCallback? onTap;
+  const _CheckTile({required this.icon, required this.label, required this.done, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = done ? CactusColors.lime : Colors.white;
+    return CactusPressable(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+        decoration: BoxDecoration(
+          color: done ? CactusColors.limeSubtle : CactusColors.darkSurface2,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: done ? CactusColors.lime.withValues(alpha: 0.6) : CactusColors.darkBorder,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(done ? LucideIcons.circleCheck : icon, size: 17, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 2,
+                style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700, height: 1.2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DecisionSheet extends StatefulWidget {
+  final String lang;
+  final List<String> options;
+  const _DecisionSheet({required this.lang, required this.options});
+
+  @override
+  State<_DecisionSheet> createState() => _DecisionSheetState();
+}
+
+class _DecisionSheetState extends State<_DecisionSheet> {
+  final Set<String> _picked = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final lang = widget.lang;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              S.tr(lang, 'call_why_title'),
+              style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              S.tr(lang, 'call_why_body'),
+              style: const TextStyle(color: CactusColors.darkInkMuted, fontSize: 13, height: 1.35),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final code in widget.options)
+                  CactusPressable(
+                    onTap: () => setState(() {
+                      _picked.contains(code) ? _picked.remove(code) : _picked.add(code);
+                    }),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: _picked.contains(code) ? CactusColors.lime : CactusColors.darkSurface2,
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: _picked.contains(code) ? CactusColors.lime : CactusColors.darkBorder,
+                        ),
+                      ),
+                      child: Text(
+                        S.tr(lang, 'flag_$code'),
+                        style: TextStyle(
+                          color: _picked.contains(code) ? const Color(0xFF0E1109) : Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            CactusButton(
+              label: S.tr(lang, 'call_block_report'),
+              icon: LucideIcons.shieldBan,
+              isDanger: true,
+              onPressed: _picked.isEmpty ? null : () => Navigator.pop(context, _picked.toList()),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                S.tr(lang, 'call_back_to_call'),
+                style: const TextStyle(color: CactusColors.darkInkMuted, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// After the call: which signs the player named right, which they missed, which were not signs.
+class _FlagBreakdown extends StatelessWidget {
+  final String lang;
+  final Map<String, dynamic> flags;
+  final bool breached;
+  final bool verified;
+  const _FlagBreakdown({required this.lang, required this.flags, required this.breached, required this.verified});
+
+  List<String> _list(String key) =>
+      ((flags[key] as List?) ?? const []).map((e) => e.toString()).toList();
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = CactusPalette.of(context);
+    Widget row(IconData icon, Color color, String code, String note) => Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: S.tr(lang, 'flag_$code'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      TextSpan(text: '  $note', style: TextStyle(color: pal.inkSecondary, fontSize: 12)),
+                    ],
+                  ),
+                  style: const TextStyle(fontSize: 13.5),
+                ),
+              ),
+            ],
+          ),
+        );
+    final correct = _list('correct');
+    final missed = _list('missed');
+    final wrong = _list('wrong');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          S.tr(lang, breached ? 'call_signs_you_missed' : 'call_signs_title'),
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 8),
+        for (final c in correct) row(LucideIcons.circleCheck, CactusColors.lime, c, S.tr(lang, 'call_sign_right')),
+        for (final c in missed) row(LucideIcons.circleAlert, CactusColors.warning, c, S.tr(lang, 'call_sign_missed')),
+        for (final c in wrong) row(LucideIcons.circleX, CactusColors.danger, c, S.tr(lang, 'call_sign_wrong')),
+        if (!breached) ...[
+          const SizedBox(height: 6),
+          Text(
+            S.tr(lang, verified ? 'call_verified_bonus' : 'call_verify_tip'),
+            style: TextStyle(fontSize: 12.5, color: pal.inkSecondary, height: 1.35),
+          ),
+        ],
+      ],
     );
   }
 }

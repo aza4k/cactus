@@ -381,7 +381,7 @@ class _TournamentsArenaScreenState
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '4 ${S.tr(lang, 'arena_players').toLowerCase()} • ${S.tr(lang, 'reputation')}',
+                          S.tr(lang, 'arena_sub'),
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
@@ -402,7 +402,41 @@ class _TournamentsArenaScreenState
                   height: 1.4,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              for (final (i, key) in const [
+                (1, 'mafia_step_1'),
+                (2, 'mafia_step_2'),
+                (3, 'mafia_step_3'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 22,
+                        height: 22,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: pal.accentSubtle,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          '$i',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: pal.accentInk),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          S.tr(lang, key),
+                          style: TextStyle(fontSize: 13, color: pal.inkPrimary, height: 1.35),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 8),
               CactusButton(
                 label: S.tr(lang, 'quick_mafia'),
                 icon: LucideIcons.play,
@@ -696,12 +730,35 @@ class _TournamentsArenaScreenState
                 Text(
                   caseIncident,
                   style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
                     color: pal.inkPrimary,
-                    height: 1.4,
+                    height: 1.45,
                   ),
                 ),
+                if (status == 'active') ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: pal.surface2,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(LucideIcons.lightbulb, size: 16, color: CactusColors.warning),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            S.tr(lang, isFraudster ? 'arena_hint_fraud' : 'arena_hint_detail'),
+                            style: TextStyle(fontSize: 12.5, color: pal.inkSecondary, height: 1.35),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -849,6 +906,11 @@ class _TournamentsArenaScreenState
                             ),
                           ),
                         ),
+                        if (revealed == null && p['has_voted'] == true)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Icon(LucideIcons.vote, size: 16, color: pal.inkMuted),
+                          ),
                         if (revealed != null)
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -878,13 +940,27 @@ class _TournamentsArenaScreenState
                       ],
                     ),
                     if (alibi.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        alibi,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: pal.inkSecondary,
-                          height: 1.35,
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+                        decoration: BoxDecoration(
+                          color: pal.surface2,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border(
+                            left: BorderSide(
+                              color: revealedFraud ? CactusColors.danger : pal.border,
+                              width: 3,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          '«$alibi»',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: pal.inkPrimary,
+                            height: 1.4,
+                          ),
                         ),
                       ),
                     ],
@@ -921,12 +997,7 @@ class _TournamentsArenaScreenState
                             icon: LucideIcons.gavel,
                             label: S.tr(lang, 'accuse_vote_btn'),
                             color: CactusColors.danger,
-                            onTap: _busy
-                                ? null
-                                : () => _arenaAction({
-                                      'action': 'vote_suspect',
-                                      'suspect_username': uname,
-                                    }),
+                            onTap: _busy ? null : () => _confirmAccuse(uname, lang),
                           ),
                         ],
                       ),
@@ -946,7 +1017,7 @@ class _TournamentsArenaScreenState
           ),
           const SizedBox(height: 8),
           Container(
-            constraints: const BoxConstraints(minHeight: 110, maxHeight: 220),
+            constraints: const BoxConstraints(minHeight: 110, maxHeight: 280),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: pal.surface1,
@@ -959,18 +1030,41 @@ class _TournamentsArenaScreenState
               itemBuilder: (_, idx) {
                 final m = messages[idx];
                 final isSys = m['type'] == 'system';
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 7),
-                  child: Text(
-                    isSys
-                        ? m['content'].toString()
-                        : '${m['sender']}: ${m['content']}',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontStyle: isSys ? FontStyle.italic : FontStyle.normal,
-                      fontWeight: isSys ? FontWeight.w600 : FontWeight.w700,
-                      color: isSys ? pal.inkMuted : pal.inkPrimary,
-                      height: 1.35,
+                final sender = (m['sender'] ?? '').toString();
+                if (isSys) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Text(
+                      m['content'].toString(),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11.5, color: pal.inkMuted, height: 1.35),
+                    ),
+                  );
+                }
+                final mine = sender == myName;
+                return Align(
+                  alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 300),
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.fromLTRB(11, 7, 11, 8),
+                    decoration: BoxDecoration(
+                      color: mine ? pal.accentSubtle : pal.surface2,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!mine)
+                          Text(
+                            sender,
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: pal.inkSecondary),
+                          ),
+                        Text(
+                          m['content'].toString(),
+                          style: TextStyle(fontSize: 13, color: pal.inkPrimary, height: 1.35),
+                        ),
+                      ],
                     ),
                   ),
                 );
@@ -1014,6 +1108,30 @@ class _TournamentsArenaScreenState
         ],
       ],
     );
+  }
+
+  /// Voting is final for the round, so it asks first.
+  Future<void> _confirmAccuse(String uname, String lang) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(S.tr(lang, 'arena_accuse_title').replaceAll('{name}', uname)),
+        content: Text(S.tr(lang, 'arena_accuse_body')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.tr(lang, 'cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              S.tr(lang, 'accuse_vote_btn'),
+              style: const TextStyle(color: CactusColors.danger, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      _arenaAction({'action': 'vote_suspect', 'suspect_username': uname});
+    }
   }
 
   void _sendChat() {

@@ -75,3 +75,6 @@ Thumbs.db
 *.log
 *_DGU_*.txt
 *.docx
+
+# Local build values (Google client id, server URL)
+mobile/dart_defines.json

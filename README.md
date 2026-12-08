@@ -75,7 +75,8 @@ flutter run -d web-server --web-port 8765 --dart-define=API_BASE_URL=http://127.
 flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
 
 # Build release Android App Bundle
-flutter build appbundle --release --dart-define=API_BASE_URL=https://api.your-domain.com
+cp dart_defines.example.json dart_defines.json   # fill in API_BASE_URL and GOOGLE_SERVER_CLIENT_ID
+flutter build appbundle --release --dart-define-from-file=dart_defines.json
 ```
 
 ## Production Deployment (Docker)

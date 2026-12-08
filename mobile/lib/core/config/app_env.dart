@@ -19,8 +19,9 @@ class AppEnv {
     return defaultBaseUrl;
   }
 
-  /// Web OAuth client id from Google Cloud (`--dart-define=GOOGLE_SERVER_CLIENT_ID=...`).
-  /// Empty: the "Continue with Google" button is hidden.
+  /// Web OAuth client id from Google Cloud; the server must list the same id in GOOGLE_CLIENT_IDS.
+  /// Kept out of git: build with `--dart-define-from-file=dart_defines.json` (see dart_defines.example.json).
+  /// Empty means the Google button is hidden.
   static const String googleServerClientId = String.fromEnvironment(
     'GOOGLE_SERVER_CLIENT_ID',
     defaultValue: '',

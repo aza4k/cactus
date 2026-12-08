@@ -125,6 +125,20 @@ def extend_daily_streak(profile, today) -> bool:
     return True
 
 
+def update_perfect_days(profile, template, verdict_correct: bool, today) -> None:
+    """Unbreakable: a day counts when the player solved a Medium+ case with no wrong verdict that
+    day. Replays count too: with 20 cases, fresh ones alone could never fill 30 days."""
+    if not verdict_correct:
+        profile.had_mistake_today = True
+        profile.consecutive_perfect_days = 0
+    elif template.difficulty != "easy" and not profile.had_mistake_today and profile.last_perfect_date != today:
+        if profile.last_perfect_date == today - timedelta(days=1):
+            profile.consecutive_perfect_days += 1
+        else:
+            profile.consecutive_perfect_days = 1
+        profile.last_perfect_date = today
+
+
 def reputation_difficulty_band(reputation: int) -> tuple[str, ...]:
     """Difficulties served by the adaptive picker for each GDD reputation tier."""
     if reputation <= 20:  # Newcomer: basic, unsophisticated attacks
@@ -704,11 +718,18 @@ class SubmitVerdictView(APIView):
         if session.is_replay_practice or already_cleared:
             # Practising still counts as playing today (no XP/ELO/stats though)
             repeat_streak_extended = extend_daily_streak(profile, today)
-            if repeat_streak_extended:
-                profile.save(
-                    update_fields=["current_streak", "best_streak", "last_played_date", "had_mistake_today"]
-                )
-                evaluate_and_award_achievements(profile)
+            update_perfect_days(profile, template, verdict_correct, today)
+            profile.save(
+                update_fields=[
+                    "current_streak",
+                    "best_streak",
+                    "last_played_date",
+                    "had_mistake_today",
+                    "consecutive_perfect_days",
+                    "last_perfect_date",
+                ]
+            )
+            practice_unlocked = evaluate_and_award_achievements(profile)
             session.status = GameSession.Status.COMPLETED
             session.verdict_given = verdict
             session.tactic_selected = tactic_selected
@@ -737,7 +758,7 @@ class SubmitVerdictView(APIView):
                     "clues_all": [
                         {**c, "spotted": c["id"] in spotted_ids} for c in clues_defs
                     ],
-                    "newly_unlocked_achievements": [],
+                    "newly_unlocked_achievements": practice_unlocked,
                     "user": serialize_full_user(request.user, lang_override=lang),
                 }
             )
@@ -912,15 +933,7 @@ class SubmitVerdictView(APIView):
             profile.tactic_counts = tc
 
         # Unbreakable 30-day perfect streak (Medium+ difficulty)
-        if not verdict_correct:
-            profile.had_mistake_today = True
-            profile.consecutive_perfect_days = 0
-        elif template.difficulty != "easy" and not profile.had_mistake_today and profile.last_perfect_date != today:
-            if profile.last_perfect_date == today - timedelta(days=1):
-                profile.consecutive_perfect_days += 1
-            else:
-                profile.consecutive_perfect_days = 1
-            profile.last_perfect_date = today
+        update_perfect_days(profile, template, verdict_correct, today)
 
         # Seasonal Final Boss & Serial Slayer title: bosses of 3 consecutive seasons defeated.
         # A loss inside a season does not break the chain - only skipping a season does.

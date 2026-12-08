@@ -11,11 +11,19 @@ from rest_framework.views import APIView
 from apps.progression.engine import get_or_create_profile, recalculate_reputation
 from .arena_content import (
     build_alibi_for_participant,
+    case_evidence,
     cross_examine_reply,
     pick_case,
     system_line,
 )
 from .models import TournamentLobby, TournamentMessage, TournamentParticipant
+
+
+# Colleagues who fill empty seats. Shuffled each game so the same names don't always appear.
+BOT_NAMES = [
+    "Sardor", "Nilufar", "Timur", "Madina", "Jasur", "Dilnoza", "Bekzod", "Shahnoza",
+    "Rustam", "Kamola", "Otabek", "Gulnora", "Aziz", "Feruza", "Javlon", "Malika",
+]
 
 
 def serialize_lobby(lobby: TournamentLobby, viewer_username: str = "", lang: str = "ru") -> dict:
@@ -95,7 +103,13 @@ class CreateLobbyView(APIView):
 
     def post(self, request):
         lang = request.data.get("language") or request.user.language or "ru"
-        case = pick_case()
+        # A case this player has not had in their last few games.
+        recent = tuple(
+            TournamentLobby.objects.filter(participants__user=request.user)
+            .order_by("-created_at")
+            .values_list("title", flat=True)[:8]
+        )
+        case = pick_case(exclude=recent)
         lobby = TournamentLobby.objects.create(host=request.user, title=case["code"], max_players=4)
         uname = request.user.display_name or request.user.username
         TournamentParticipant.objects.create(lobby=lobby, user=request.user, username=uname)
@@ -124,10 +138,9 @@ class JoinLobbyView(APIView):
         if add_bot:
             if lobby.participants.count() >= lobby.max_players:
                 return Response({"detail": "Lobby is full."}, status=status.HTTP_400_BAD_REQUEST)
-            bot_names = ["Sardor", "Nilufar", "Timur", "Madina"]
             existing = set(lobby.participants.values_list("username", flat=True))
-            avail = [b for b in bot_names if b not in existing]
-            bname = avail[0] if avail else f"Agent_{random.randint(10, 99)}"
+            avail = [b for b in BOT_NAMES if b not in existing]
+            bname = random.choice(avail)
             TournamentParticipant.objects.create(lobby=lobby, username=bname, is_bot=True)
         else:
             uname = request.user.display_name or request.user.username
@@ -168,7 +181,7 @@ class StartArenaView(APIView):
             viewer = request.user.display_name or request.user.username
             return Response({"lobby": serialize_lobby(lobby, viewer_username=viewer, lang=lang)})
 
-        bot_pool = ["Sardor", "Nilufar", "Timur", "Madina"]
+        bot_pool = random.sample(BOT_NAMES, len(BOT_NAMES))
         existing = set(lobby.participants.values_list("username", flat=True))
         for bname in bot_pool:
             if lobby.participants.count() >= 4:
@@ -245,6 +258,7 @@ class ArenaActionView(APIView):
                         is_fraudster=(target_p.secret_role == "fraudster"),
                         other_name=other_ref,
                         lang=lang,
+                        used=set(lobby.messages.values_list("content", flat=True)),
                     )
                     TournamentMessage.objects.create(
                         lobby=lobby, sender_name=target_p.username, content=reply
@@ -262,10 +276,10 @@ class ArenaActionView(APIView):
                 part.xp_earned = 1
                 part.save(update_fields=["xp_earned"])
                 is_dirty = target_p.secret_role == "fraudster"
-                clue_text = system_line(
-                    "inspect_dirty" if is_dirty else "inspect_clean",
-                    lang,
-                    target=target_p.username,
+                clue_text = (
+                    case_evidence(pick_case(lobby.title), lang, target_p.username)
+                    if is_dirty
+                    else system_line("inspect_clean", lang, target=target_p.username)
                 )
                 extra["inspection_result"] = {
                     "target_username": target_p.username,
@@ -292,6 +306,7 @@ class ArenaActionView(APIView):
                         is_fraudster=(responder.secret_role == "fraudster"),
                         other_name=other_ref,
                         lang=lang,
+                        used=set(lobby.messages.values_list("content", flat=True)),
                     )
                     TournamentMessage.objects.create(
                         lobby=lobby, sender_name=responder.username, content=reply

@@ -8,7 +8,7 @@ Core GDD Progression Engine:
 from datetime import timedelta
 import math
 import secrets
-from django.db.models import Avg, Q
+from django.db.models import Avg, Count, Max, Q
 from django.utils import timezone
 
 from .constants import (
@@ -317,7 +317,7 @@ def evaluate_and_award_achievements(
         UserAchievement.objects.filter(user=user).values_list("achievement__code", flat=True)
     )
     all_achievements = {a.code: a for a in Achievement.objects.all()}
-    total_users = max(1, PlayerProfile.objects.count())
+    total_users = max(1, PlayerProfile.objects.filter(total_games__gt=0).count())
     newly_unlocked: list[dict] = []
 
     def _unlock(code: str, context: dict):
@@ -328,11 +328,7 @@ def evaluate_and_award_achievements(
         existing_codes.add(code)
 
         real_earners = UserAchievement.objects.filter(achievement=ach).count()
-        # Blend real platform ratio with baseline when user count is small so UI feels authentic
-        if total_users < 25:
-            global_pct = ach.baseline_pct
-        else:
-            global_pct = round((real_earners / total_users) * 100, 1)
+        global_pct = min(100.0, round(real_earners * 100 / total_users, 1))
 
         newly_unlocked.append(
             {
@@ -454,3 +450,51 @@ def evaluate_and_award_achievements(
         profile.save(update_fields=["untouchable_date"])
 
     return newly_unlocked
+
+
+ACHIEVEMENT_TARGETS = {
+    "first_blood": 1,
+    "calibrated": 5,
+    "seven_days_standing": 7,
+    "pattern_recognized": 5,
+    "sherlock": 10,
+    "pressure_cooker": 20,
+    "trollmaster": 20,
+    "unbreakable": 30,
+    "boss_slayer": 1,
+    "city_legend": 71,
+    "hall_of_fame": 100,
+}
+
+
+def achievement_progress(profile: PlayerProfile) -> dict[str, dict]:
+    """How far the player is toward each trophy: {code: {"current", "target"}} (capped at target)."""
+    from apps.gameplay.models import GameSession
+
+    caught = GameSession.objects.filter(
+        user=profile.user, verdict_correct=True, template__is_real_character=False
+    )
+    current = {
+        "first_blood": caught.exists() and 1 or 0,
+        "calibrated": profile.placement_games_played,
+        "seven_days_standing": max(profile.current_streak, profile.best_streak),
+        "pattern_recognized": max((profile.tactic_counts or {}).values(), default=0),
+        "sherlock": profile.perfect_clue_streak,
+        "pressure_cooker": profile.urgency_wins_count,
+        "trollmaster": (
+            GameSession.objects.filter(user=profile.user, template__is_real_character=False)
+            .annotate(
+                n=Count("turns", filter=~Q(turns__action_type__in=("tool", "ended")))
+            )
+            .aggregate(m=Max("n"))["m"]
+            or 0
+        ),
+        "unbreakable": profile.consecutive_perfect_days,
+        "boss_slayer": caught.filter(template__is_boss_scenario=True).exists() and 1 or 0,
+        "city_legend": profile.reputation,
+        "hall_of_fame": profile.reputation,
+    }
+    return {
+        code: {"current": min(int(current.get(code, 0)), target), "target": target}
+        for code, target in ACHIEVEMENT_TARGETS.items()
+    }
