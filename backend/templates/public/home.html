@@ -1,0 +1,23 @@
+{% extends "public/base.html" %}
+{% block title %}Cactus{% endblock %}
+{% block content %}
+{% if lang == 'en' %}
+<h1>Cactus</h1>
+<p>A game where you catch scammers. You read emails and texts, take calls, check transfers and documents, then decide who you are dealing with: a colleague or a fraudster.</p>
+<p>Five minutes a day. Uzbek, Russian and English.</p>
+<p><a href="{{ play_url }}">Get it on Google Play</a></p>
+<p class="muted"><a href="/privacy/?lang=en">Privacy policy</a> · <a href="/account/delete/?lang=en">Delete account</a> · <a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+{% elif lang == 'ru' %}
+<h1>Cactus</h1>
+<p>Игра, в которой вы ловите мошенников. Читаете письма и SMS, отвечаете на звонки, проверяете переводы и документы и решаете, кто перед вами: коллега или мошенник.</p>
+<p>Пять минут в день. На узбекском, русском и английском.</p>
+<p><a href="{{ play_url }}">Скачать в Google Play</a></p>
+<p class="muted"><a href="/privacy/?lang=ru">Политика конфиденциальности</a> · <a href="/account/delete/?lang=ru">Удалить аккаунт</a> · <a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+{% else %}
+<h1>Cactus</h1>
+<p>Firibgarlarni ushlaydigan o'yin. Xat va SMSlarni o'qiysiz, qo'ng'iroqlarga javob berasiz, o'tkazma va hujjatlarni tekshirasiz, keyin kim bilan gaplashayotganingizni hal qilasiz: hamkasbmi yoki firibgar.</p>
+<p>Kuniga besh daqiqa. O'zbek, rus va ingliz tillarida.</p>
+<p><a href="{{ play_url }}">Google Play'dan yuklab olish</a></p>
+<p class="muted"><a href="/privacy/?lang=uz">Maxfiylik siyosati</a> · <a href="/account/delete/?lang=uz">Akkauntni o'chirish</a> · <a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
+{% endif %}
+{% endblock %}

@@ -6,7 +6,7 @@ from django.urls import include, path, re_path
 from django.views.static import serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
-from .public_views import delete_account, privacy_policy
+from .public_views import delete_account, home, privacy_policy
 
 
 def health_view(_request):
@@ -24,6 +24,7 @@ def health_view(_request):
 
 
 urlpatterns = [
+    path("", home, name="home"),
     path("health/", health_view, name="health"),
     # Public pages linked from Google Play (privacy policy + account deletion)
     path("privacy/", privacy_policy, name="privacy-policy"),

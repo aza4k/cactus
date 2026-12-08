@@ -1,4 +1,4 @@
-"""Public web pages required by Google Play: privacy policy and account deletion."""
+"""Public web pages: home page, privacy policy and account deletion (Google Play and Google sign-in)."""
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.core.cache import cache
@@ -15,6 +15,17 @@ DELETE_ATTEMPTS_PER_10_MIN = 5
 def _lang(request) -> str:
     lang = request.GET.get("lang") or request.POST.get("lang") or "uz"
     return lang if lang in LANGS else "uz"
+
+
+PLAY_URL = "https://play.google.com/store/apps/details?id=uz.cactus.app"
+
+
+def home(request):
+    return render(
+        request,
+        "public/home.html",
+        {"lang": _lang(request), "support_email": settings.SUPPORT_EMAIL, "play_url": PLAY_URL},
+    )
 
 
 def privacy_policy(request):
